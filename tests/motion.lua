@@ -91,6 +91,24 @@ test("refresh rate: an estimate that had only begun to fall is not kept", functi
     for _ = 1, 5 do same(hz(50), 60) end -- paused here
 end)
 
+test("refresh rate: paused right after the move from 180 to 60 Hz", function()
+    local hz = moved()
+    hz(0)
+    for _ = 1, 5 do same(hz(3), 60) end
+end)
+
+test("refresh rate: a window that still touches the fast display", function()
+    local ui, M = kit({ hz = 180 })
+    ui.period()
+    M.props["display-fps"] = 60
+    local hz
+    for _, estimate in ipairs({ 180, 179.9, 180.1, 180.1 }) do -- the last one paused
+        M.props["estimated-display-fps"] = estimate
+        hz = math.floor(1 / ui.period() + 0.5)
+    end
+    same(hz, 180)
+end)
+
 test("refresh rate: the slower one of two displays is not taken", function()
     local ui, M = kit({ hz = 60 })
     M.props["estimated-display-fps"] = 180

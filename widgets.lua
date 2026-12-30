@@ -15,15 +15,16 @@ local function clamp(x, a, b) return math.max(a, math.min(b, x)) end
 
 -- On two displays mpv may report the slower one. Its estimate while playing is more accurate.
 -- But that is an average: on another display it needs 15 s to forget the one before, and paused it never does.
-local shown, stale, measured
+local shown, stale, measured, seen
 local owed = 0
 function ui.period()
     local fps, estimate = mp.get_property_number("display-fps", 60), mp.get_property_number("estimated-display-fps")
-    if shown and fps ~= shown then stale, measured, owed = estimate, nil, 0 end
+    if shown and fps ~= shown then stale, measured, seen, owed = estimate, nil, nil, 0 end
     shown = fps
     if stale and estimate and (estimate == stale or estimate < stale * 0.99) then
         measured = nil
         if estimate < fps * 1.1 then stale = nil end -- it has arrived
+    elseif stale and not measured and (not seen or estimate == seen) then seen = estimate -- a pause may have stopped it on its way
     else measured = estimate or measured end
     return 1 / clamp(measured and measured > fps * 1.1 and measured or fps, 24, 240)
 end
