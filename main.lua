@@ -332,6 +332,18 @@ local tip = { p = spring(0, 360, 32), since = 0 }
 local picture = { file = nil, w = 0, h = 0 } -- of the preview
 local thumb = { p = spring(0, 300, 32), tall = spring(0, 300, 32), up = spring(0, nil, nil, 0.2), info = nil }
 local head = spring(0, 520, 42)
+-- Where the playhead belongs. mpv only knows the time of the last picture, and in a clip of some seconds the playhead would
+-- jump by 30 pixels with each. So this runs on in between, and keeps to the video a little with every step.
+local run = { time = 0, at = 0, last = 0 }
+function run.on(now, busy)
+    local time, speed, passed = state.time or 0, state.speed or 1, now - run.last
+    local new = time ~= run.raw
+    run.last = now
+    if new then run.raw, run.at = time, now end
+    local off = time + math.min(now - run.at, 0.25) * speed - run.time - passed * speed
+    if busy or not state.pause and math.abs(off) > 0.1 * speed or state.pause and (new or math.abs(time - run.time) > 0.1 * speed) then run.time = time
+    elseif not state.pause then run.time = run.time + passed * speed + off * 0.1 end
+end
 local jump = { step = 0, stop = 0, open = spring(0), w = spring(0, nil, nil, PX), a = 0 } -- the seconds of a seek with keys, in the playhead
 local grab = spring(0, nil, nil, 0.04) -- two pixels: do not draw on for less than can be seen
 local wave = { phase = 0, front = 0, energy = 0 }
@@ -957,8 +969,8 @@ local function draw_timeline(dt, now)
 
     local middle, open, left, width = y + h / 2, lerp(0.3, 1, a), 22 * S, W - 44 * S
     local function X(t) return left + width * clamp(t / duration, 0, 1) end
-    local time = state.time or 0
-    head.t = time
+    local time = run.time
+    head.t, run.pixel = time, duration / width / 2
     head.k, head.d = jump.step ~= 0 and 375 or 520, jump.step ~= 0 and 39 or 42
     local pixel = duration / width
     if drag or jump.step == 0 and math.abs(head.t - head.x) < 1.5 then head:set(time)
@@ -1589,7 +1601,8 @@ local function draw_line()
     local y = H - math.floor((1 - away) * (rim + tall) + 0.5)
     -- the times stand where the timeline has them
     local function X(t) return math.floor(22 * S + (W - 44 * S) * clamp(t / state.duration, 0, 1) + 0.5) end
-    local now = X(state.time or 0)
+    local now = X(run.time)
+    run.pixel, run.line = state.duration / (W - 44 * S), true
     local paths = { primary = {}, ink = {}, track = {}, hot = {} }
     local function bar(from, to, played, rest)
         local stop, start = math.min(to, now), math.max(from, now + tall)
@@ -1675,6 +1688,7 @@ end
 -- What the buttons drew last. While only the pointer moves along the timeline they stay the same.
 local kept = { at = 0 }
 
+local clock
 local period, due = 1 / 60, 0
 local function frame()
     local now = mp.get_time()
@@ -1683,8 +1697,10 @@ local function frame()
     if not C or W < 1 then return end
     ui.moving = false
     if not seek.busy and not drag then state.time = mp.get_property_number("time-pos") or state.time end
+    run.on(now, seek.busy or drag)
 
-    local still = kept.hits and now - kept.at < 0.1
+    local still = kept.hits and now - kept.at < 0.1 and not (run.line and run.wait < 0.1)
+    run.pixel, run.line = nil, still and run.line
     if not still then
         local key = {}
         for _, piece in ipairs(pieces) do
@@ -1752,6 +1768,12 @@ local function frame()
     show(cards, first_card, #out)
     local changed = flush()
     ticker:kill()
+    -- the playhead moves by itself, in a short clip as fast as the screen goes
+    run.wait = run.pixel and not state.pause and math.min(run.pixel / (state.speed or 1), 0.25) or 0.25
+    if run.wait < 2 * period then ui.moving = true end
+    clock:kill()
+    clock.timeout = run.wait
+    clock:resume()
     local sent = mp.get_time()
     local last_one = not ui.moving and not drag and now > stay
     if last_one and not (changed and state.pause) then return end
@@ -1781,8 +1803,8 @@ wake = function(seconds, pointer)
     end
 end
 
--- The clock and the timeline move on by themselves, a few times a second.
-mp.add_periodic_timer(0.25, function()
+-- The clock and the timeline move on by themselves, a few times a second at least.
+clock = mp.add_periodic_timer(0.25, function()
     if ticker:is_enabled() or not C then return end
     frame()
 end)

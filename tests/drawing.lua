@@ -169,3 +169,48 @@ end
 paused("away", 500)
 paused("on the buttons", 995)
 paused("on the timeline", 1048)
+
+-- How far the playhead goes from picture to picture of a clip of 3 seconds, in pixels.
+local function steps(options, prepare)
+    local M = T.start(options)
+    M.set("duration", 3)
+    M.props["time-pos"] = 0.3
+    if prepare then prepare(M) end
+    M.mouse(700, 995)
+    M.run(1)
+    local at, most, moved = nil, 0, 0
+    for _ = 1, 100 do
+        M.run(1 / 180)
+        local x = tonumber(M.layers[52]:match("[^\n]*$"):match("\\pos%(([%d.]+)"))
+        if at then most, moved = math.max(most, math.abs(x - at)), moved + x - at end
+        at = x
+    end
+    return most, moved
+end
+
+test("timeline: the playhead of a short clip runs smoothly", function()
+    local most, moved = steps({ hz = 180 })
+    local even = 1876 / 3 / 180
+    assert(math.abs(moved - 99 * even) < 40, ("moved by %.0f instead of %.0f"):format(moved, 99 * even))
+    assert(most < 3 * even, ("a step of %.1f, even would be %.1f"):format(most, even))
+end)
+
+test("timeline: the playhead of a short clip stands still while paused", function()
+    local most = steps({ hz = 180 }, function(M) M.set("pause", true) end)
+    same(most, 0)
+end)
+
+test("progress line: it runs smoothly in a short clip", function()
+    local M = T.start({ hz = 180 })
+    M.set("fullscreen", false)
+    M.set("duration", 3)
+    M.mouse(700, 500)
+    M.props["time-pos"] = 0.3
+    M.run(1)
+    local seen, before = 0, nil
+    for _ = 1, 90 do
+        M.run(1 / 180)
+        if M.layers[50] ~= before then seen, before = seen + 1, M.layers[50] end
+    end
+    assert(seen > 80, "only " .. seen .. " pictures in 90 refreshes")
+end)
