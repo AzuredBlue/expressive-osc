@@ -21,6 +21,7 @@ local function value(v) if type(v) == "function" then return v() end return v en
 
 -- Springs --------------------------------------------------------------------
 
+local unpack = unpack or table.unpack
 local moving = false -- whether anything moved in this frame
 
 local Spring = {}
@@ -953,7 +954,7 @@ local function place_picture()
         command[#command + 1] = math.floor(w * picture.scale)
         command[#command + 1] = math.floor(h * picture.scale)
     end
-    send((unpack or table.unpack)(command))
+    send(unpack(command))
 end
 
 local function show_picture(time, x, y, room)
@@ -1487,6 +1488,9 @@ local function reveal(now)
     end
 end
 
+-- What the buttons drew last. While only the pointer moves along the timeline they stay the same.
+local kept = { at = 0 }
+
 local period, due, spent = 1 / 60, 0, 0
 local function frame()
     local now = mp.get_time()
@@ -1496,16 +1500,19 @@ local function frame()
     moving = false
     if not seek.busy and not drag then state.time = mp.get_property_number("time-pos") or state.time end
 
-    local key = {}
-    for _, piece in ipairs(pieces) do
-        for _, seg in ipairs(piece.segs) do
-            local on = not seg.item.when or seg.item.when()
-            if seg.item.count then key[#key + 1] = seg.item.count() end
-            key[#key + 1] = on and (seg.item.text and seg.item.text():gsub("%d", "0") or "+") or "-"
+    local still = kept.hits and now - kept.at < 0.1
+    if not still then
+        local key = {}
+        for _, piece in ipairs(pieces) do
+            for _, seg in ipairs(piece.segs) do
+                local on = not seg.item.when or seg.item.when()
+                if seg.item.count then key[#key + 1] = seg.item.count() end
+                key[#key + 1] = on and (seg.item.text and seg.item.text():gsub("%d", "0") or "+") or "-"
+            end
         end
+        key = table.concat(key, "|") .. W .. "x" .. H .. "@" .. S
+        if key ~= layout_key then layout_key = key fit() end
     end
-    key = table.concat(key, "|") .. W .. "x" .. H .. "@" .. S
-    if key ~= layout_key then layout_key = key fit() end
 
     reveal(now)
     -- the pointer, against what was on screen a moment ago
@@ -1526,11 +1533,20 @@ local function frame()
         mp.command("begin-vo-dragging")
     end
 
-    out, hits = {}, {}
-    draw_line()
+    still = still and hover and hover.timeline and not pressed and not menu.open
     for _, piece in ipairs(pieces) do
         piece.p:step(dt)
-        if not piece.timeline then draw_piece(piece, dt, now) end
+        still = still and piece.p.x == piece.p.t
+    end
+    out, hits = {}, {}
+    if still then
+        for i, line in ipairs(kept.out) do out[i] = line end
+        for i, hit in ipairs(kept.hits) do hits[i] = hit end
+    else
+        draw_line()
+        for _, piece in ipairs(pieces) do if not piece.timeline then draw_piece(piece, dt, now) end end
+        kept.at, kept.hits = now, nil
+        if not moving and hover and hover.timeline then kept.out, kept.hits = { unpack(out) }, { unpack(hits) } end
     end
     layout_preview(dt)
     local first_plate = #out + 1
@@ -1578,7 +1594,8 @@ local function find_period()
     period = 1 / clamp(fps, 24, 240)
 end
 
-wake = function(seconds)
+wake = function(seconds, pointer)
+    if not pointer then kept.at = 0 end
     stay = math.max(stay, mp.get_time() + (seconds or 0.02))
     if not ticker:is_enabled() then
         last = math.max(last, mp.get_time() - 0.008)
@@ -1795,7 +1812,7 @@ mp.observe_property("mouse-pos", "native", function(_, pos)
         local near = c.near * HIDPI
         if mouse.y > above() * S + near and mouse.y < H - (below() + 40) * S - near then return end
     end
-    wake()
+    wake(nil, true)
 end)
 
 mp.register_script_message("thumbfast-info", function(json)
