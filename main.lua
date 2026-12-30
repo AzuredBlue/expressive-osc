@@ -53,10 +53,12 @@ local TEXT = 13
 
 local function new_segment(name, group, height)
     local item = items.all[name]
-    return {
+    local seg = {
         name = name, item = item, group = group, height = height, width = 0,
         w = spring(0), l = spring(4), r = spring(4), scale = spring(1, 312, 28), turn = spring(0, 300, 30), tint = 0,
     }
+    seg.springs = { seg.w, seg.l, seg.r, seg.scale, seg.turn }
+    return seg
 end
 
 local function icon_of(item) return value(item.icon) end
@@ -573,7 +575,7 @@ local function draw_segments(list, x, y, dt, a, now)
         seg.l.t, seg.r.t = seg.first and outer or inner, seg.last and outer or inner
         seg.scale.t = down == seg and 0.9 or over and 1.12 or 1
         seg.turn.t = item.danger and over and math.pi / 2 or 0
-        for _, s in ipairs({ seg.w, seg.l, seg.r, seg.scale, seg.turn }) do s:step(dt) end
+        for _, s in ipairs(seg.springs) do s:step(dt) end
         local tint = down == seg and 1.2 or (over or on) and 1 or 0
         if math.abs(tint - seg.tint) > 0.01 then
             seg.tint = lerp(seg.tint, tint, 1 - math.exp(-dt * 28))
@@ -638,18 +640,19 @@ end
 
 local function segment_hits(piece, list, x, y, w, h)
     local top = piece.zone == "top"
-    add_hit(x, y, x + w, y + h, { id = "plate" .. tostring(piece), drag = true })
+    add_hit(x, y, x + w, y + h, { id = piece, drag = true })
     for i, seg in ipairs(list) do
         if not value(seg.item.info) and not (seg.item.off and seg.item.off()) then
             -- up to the edges of the piece, so that the very corner of the screen closes the window
             local x0 = i == 1 and x or seg.x0 - seg.gap / 2 * S
             local x1 = i == #list and x + w or seg.x1 + 1.5 * S
-            add_hit(x0, top and 0 or y, x1, y + h, { id = seg.name, seg = seg, act = function()
+            seg.act = seg.act or function()
                 if seg.item.menu then open_menu(seg.item.menu == true and seg.name or seg.item.menu, seg) else
                     close_menu()
                     seg.item.act()
                 end
-            end })
+            end
+            add_hit(x0, top and 0 or y, x1, y + h, { id = seg.name, seg = seg, act = seg.act })
         end
     end
 end
@@ -777,6 +780,9 @@ local function joined(card, x, y, w, h)
     return draw.rounded(p)
 end
 
+-- Half of the gap between two chapters.
+local function air(seg, other) return not other and 0 or (seg.hot or other.hot) and 2.5 * S or 1.5 * S end
+
 local function draw_timeline(dt, now)
     local x, y, w, h = place(timeline)
     local a = clamp(timeline.p.x, 0, 1)
@@ -835,13 +841,17 @@ local function draw_timeline(dt, now)
             * math.sin((px - left) / S / 46 * 2 * math.pi - wave.phase)
     end
 
-    local shows, segs = c["timeline-shows"], {}
-    for _, chapter in ipairs(chapters) do
-        local hot = chapter.kind and shows[chapter.kind]
-        local last = segs[#segs]
-        if shows.chapters or hot or not last or last.hot then segs[#segs + 1] = { from = chapter.from, to = chapter.to, hot = hot }
-        else last.to = chapter.to end
+    if timeline.chapters ~= chapters then
+        local shows, list = c["timeline-shows"], {}
+        for _, chapter in ipairs(chapters) do
+            local hot = chapter.kind and shows[chapter.kind]
+            local last = list[#list]
+            if shows.chapters or hot or not last or last.hot then list[#list + 1] = { from = chapter.from, to = chapter.to, hot = hot }
+            else last.to = chapter.to end
+        end
+        timeline.chapters, timeline.parts = chapters, list
     end
+    local segs = timeline.parts
     local at = thumb.time
     local paths = { track = {}, track_hot = {}, primary = {}, play_hot = {} }
     for i, seg in ipairs(segs) do
@@ -852,8 +862,7 @@ local function draw_timeline(dt, now)
         local first, final = i == 1, i == #segs
         local sh = (seg.hot and 12 + 6 * swell.x or 16 + 6 * swell.x) * S * open
         local inner, cut = seg.hot and sh / 2 or lerp(3, 9, clamp(swell.x, 0, 1)) * S, 3 * S
-        local function air(other) return not other and 0 or (seg.hot or other.hot) and 2.5 * S or 1.5 * S end
-        local x0, x1 = X(seg.from) + air(segs[i - 1]), X(seg.to) - air(segs[i + 1])
+        local x0, x1 = X(seg.from) + air(seg, segs[i - 1]), X(seg.to) - air(seg, segs[i + 1])
         if x1 - x0 < 2 * S then x1 = x0 + 2 * S end -- very short chapters stay visible
         local rl, rr, top = first and sh / 2 or inner, final and sh / 2 or inner, middle - sh / 2
         if x0 < hx - gap - (jumping and 6 * S or 0) then
