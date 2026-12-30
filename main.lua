@@ -476,7 +476,9 @@ end
 
 local buttons_bound, wheel_bound = false, false
 
+local pointer
 local function on_down()
+    pointer(nil, mp.get_property_native("mouse-pos")) -- of a finger, the press arrives before the position
     held = true
     local hit = find_hit()
     if menu.open and not (hit and (hit.menu or hit.seg and hit.seg.item.menu)) then
@@ -1995,7 +1997,7 @@ mp.register_event("shutdown", function()
 end)
 
 local pointed = 0 -- when the pointer moved last
-local function pointer(_, pos)
+pointer = function(_, pos)
     if not pos then return end
     local inside = pos.hover or drag or volume.drag
     if panel and not held then

@@ -122,6 +122,13 @@ return function(source, options)
         if section.on then later(section[way]) end
         return section.on or false
     end
+    -- A finger: mpv makes a position and a press of it at once, and the press arrives first.
+    function M.tap(x, y)
+        M.props["mouse-pos"] = { x = x, y = y, hover = true }
+        M.button("down")
+        M.mouse(x, y)
+        M.at(0.08, function() M.button("up") end)
+    end
     function M.mouse(x, y, outside) M.set("mouse-pos", { x = x, y = y, hover = not outside }) end
     function M.size(w, h) W, H = w, h M.set("osd-dimensions", { w = w, h = h }) end
     function mp.get_osd_size() return W, H, W / H end
