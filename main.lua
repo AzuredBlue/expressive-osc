@@ -284,6 +284,7 @@ local function set_pause(paused)
 end
 local function start_drag()
     seek.paused, seek.moved = state.pause, mp.get_time()
+    seek.started = seek.moved
     set_pause(true)
 end
 local function stop_drag()
@@ -332,10 +333,10 @@ local hits = {}            -- what can be clicked, the topmost last
 local hover, pressed       -- entries of hits
 local held, drag = false, false -- whether the button is down, and on the timeline
 local tip = { p = spring(0, 360, 32), since = 0 }
-local thumb = { p = spring(0, 300, 32), up = spring(0, nil, nil, PX), info = nil }
+local thumb = { p = spring(0, 300, 32), up = spring(0, nil, nil, 0.2), info = nil }
 local head = spring(0, 520, 42)
 local jump = { step = 0, stop = 0, open = spring(0), w = spring(0, nil, nil, PX), a = 0 } -- the seconds of a seek with keys, in the playhead
-local grab = spring(0)
+local grab = spring(0, nil, nil, 0.04) -- two pixels: do not draw on for less than can be seen
 local wave = { phase = 0, front = 0, energy = 0 }
 local volume = { a = 0, p = spring(0), level = spring(0, 900, 52), stop = 0 }
 local menu = { h = spring(0, 330, 27, PX), w = spring(0, 330, 27, PX), x = spring(0, 330, 27, PX), scroll = spring(0, 420, 40), query = "" }
@@ -833,7 +834,8 @@ local function draw_timeline(dt, now)
     head.t = time
     head.k, head.d = jump.step ~= 0 and 375 or 520, jump.step ~= 0 and 39 or 42
     if drag or jump.step == 0 and math.abs(head.t - head.x) < 1.5 then head:set(time) else head:step(dt) end
-    grab.t = drag and 1 or 0
+    grab.t = drag and now - seek.started > 0.12 and 1 or 0 -- not for a click
+    if drag and grab.t == 0 then moving = true end
     grab:step(dt)
     local hx, thick, tall = X(head.x), lerp(4, 6, grab.x) * S, lerp(28, 30, grab.x) * S * lerp(0.4, 1, a)
     local jumping, digits = jump.step ~= 0, nil
@@ -1219,9 +1221,9 @@ local function layout_preview(dt)
     end
 
     -- Goes by where the card will be in a moment: it rises before it would touch, and is down as soon as there is room.
-    local speed = p > 0.1 and thumb.x and (card.x - thumb.x) / dt or 0
-    thumb.x, thumb.speed = card.x, lerp(thumb.speed or 0, speed, 1 - math.exp(-dt * 30))
-    local at, air = card.x + thumb.speed * 0.08, 6 * S
+    local speed = p > 0.1 and thumb.x and (pointer - thumb.x) / dt or 0
+    thumb.x, thumb.speed = pointer, lerp(thumb.speed or 0, speed, 1 - math.exp(-dt * 30))
+    local at, air = card.x + clamp(thumb.speed * 0.08, -60 * S, 60 * S), 6 * S -- a click elsewhere is no such movement
     local from, to, highest = at - air, at + card.w + air, line_y
     local function avoid(x, y, w) if x and x < to and x + w > from then highest = math.min(highest, y - 8 * S) end end
     if last_row then
@@ -1540,7 +1542,6 @@ local function frame()
     show(cards, first_card, #out)
     flush()
     ticker:kill()
-    if not moving and not drag and now > stay then return end
     local sent = mp.get_time()
     if state.pause then
         -- A paused mpv draws once per refresh at most, and who asks a moment too early waits for
@@ -1551,6 +1552,7 @@ local function frame()
         -- from when this frame was due, or every frame would come a little later than the screen
         due = math.max(due + period, now)
     end
+    if not moving and not drag and now > stay then return end
     ticker.timeout = math.max(0, due - sent)
     ticker:resume()
 end
@@ -1569,11 +1571,11 @@ local function find_period()
 end
 
 wake = function(seconds)
-    stay = math.max(stay, mp.get_time() + (seconds or 0.1))
+    stay = math.max(stay, mp.get_time() + (seconds or 0.02))
     if not ticker:is_enabled() then
         last = math.max(last, mp.get_time() - 0.008)
         find_period()
-        ticker.timeout = 0
+        ticker.timeout = math.max(0, due - mp.get_time())
         ticker:resume()
     end
 end
