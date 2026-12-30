@@ -1337,15 +1337,17 @@ local function draw_menu(dt)
         row.tint.t, row.round.t = active and 1 or 0, (active or row.chosen) and 14 or 4
         local fill = color.mix(row.chosen and C.tone or C.box, row.chosen and C.press or C.hover, clamp(row.tint:step(dt), 0, 1))
         local round = row.round:step(dt)
-        local rx, rw = left + 6 * S, wide - 12 * S
-        -- the group is rounder at its ends
-        put(draw.shape(draw.rect(rx, ry, rw, 32 * S, (first or last) and 14 * S or round * S), fill, inside, rows))
-        if first ~= last then put(draw.shape(draw.rect(rx, first and ry + 16 * S or ry, rw, 16 * S, round * S), fill, inside, rows)) end
-        local text = draw.fit(row.text, TEXT * S, 500, rw - (row.chosen and 48 or 24) * S)
-        put(draw.text(text, rx + 12 * S, ry + 16 * S, TEXT * S, C.ink, inside, { an = 4, extra = rows }))
-        if row.chosen then put(draw.icon("check", rx + rw - 18 * S, ry + 16 * S, 0.83 * S, 0, C.primary, inside, rows)) end
+        if ry + 32 * S > list_top and ry < list_end then -- the next ones only get ready
+            local rx, rw = left + 6 * S, wide - 12 * S
+            -- the group is rounder at its ends
+            put(draw.shape(draw.rect(rx, ry, rw, 32 * S, (first or last) and 14 * S or round * S), fill, inside, rows))
+            if first ~= last then put(draw.shape(draw.rect(rx, first and ry + 16 * S or ry, rw, 16 * S, round * S), fill, inside, rows)) end
+            local text = draw.fit(row.text, TEXT * S, 500, rw - (row.chosen and 48 or 24) * S)
+            put(draw.text(text, rx + 12 * S, ry + 16 * S, TEXT * S, C.ink, inside, { an = 4, extra = rows }))
+            if row.chosen then put(draw.icon("check", rx + rw - 18 * S, ry + 16 * S, 0.83 * S, 0, C.primary, inside, rows)) end
+        end
         if menu.open and ry + 32 * S > list_top and ry < top + tall - 6 * S then
-            add_hit(rx, math.max(ry - S, list_top), rx + rw, math.min(ry + 33.5 * S, top + tall), { id = "row" .. i, menu = true, row = i, act = function() choose(row) end })
+            add_hit(left + 6 * S, math.max(ry - S, list_top), left + wide - 6 * S, math.min(ry + 33.5 * S, top + tall), { id = "row" .. i, menu = true, row = i, act = function() choose(row) end })
         end
     end
 end
