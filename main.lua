@@ -91,7 +91,10 @@ local function build()
         local all = zone == "top" and piece()
         for g, group in ipairs(c[place]) do
             local one = all or piece()
-            for _, name in ipairs(group) do one.segs[#one.segs + 1] = new_segment(name, g, zone == "top" and 28 or 32) end
+            for _, name in ipairs(group) do
+                one.segs[#one.segs + 1] = new_segment(name, g, zone == "top" and 28 or 32)
+                one.clock = one.clock or name == "elapsed" or name == "remaining"
+            end
             if not all then pieces[#pieces + 1] = one end
         end
         if all and #all.segs > 0 then pieces[#pieces + 1] = all end
@@ -789,7 +792,7 @@ local function smooth(x) x = clamp(x, 0, 1) return x * x * (3 - 2 * x) end
 jump.alarm = mp.add_timeout(1, function() wake(0.13) end) -- when the hint leaves, and the timeline after it
 jump.alarm:kill()
 
--- A key moved the video: for a moment the playhead holds by how much, on the timeline alone.
+-- A key moved the video: for a moment the playhead holds by how much, with only the timeline and the time open.
 local function seeked(step)
     local now, time = mp.get_time(), state.time or 0
     if c["seek-hint"] == "no" or not state.duration or step == 0 then return end
@@ -1583,9 +1586,12 @@ local function reveal(now)
         local titled = false
         for _, seg in ipairs(piece.segs) do titled = titled or seg.item.title end
         piece.want = piece.near or held or titled and now < flash
-        local jumping = piece.timeline and not piece.want and now < jump.stop + 0.12
+        local jumping = (piece.timeline or piece.clock) and not piece.want and now < jump.stop + 0.12
         piece.p.t = (piece.want or jumping) and 1 or 0
-        if piece.timeline then piece.p.k, piece.p.d = jumping and 900 or 240, jumping and 60 or 31 end
+        if piece.timeline or piece.clock then
+            local top = piece.zone == "top" and not piece.timeline
+            piece.p.k, piece.p.d = jumping and 900 or top and 260 or 240, jumping and 60 or top and 24 or 31
+        end
     end
 end
 
