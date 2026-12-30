@@ -1,19 +1,9 @@
 # expressive-osc
 
 Material 3 Expressive controls for [mpv](https://mpv.io), in the accent color of your
-desktop. Connected button groups, springs, and nothing on screen until the pointer is near.
-
-- **One accent.** Every shade comes from the color of KDE Plasma or Windows, or from one you set.
-- **No play button.** Bind pausing to any click you like; a short pulse shows that it worked.
-- **Chapters are parts of the timeline**, openings and endings in a lighter tone, with a
-  button to skip them.
-- **Menus** for episodes, subtitles, audio and quality. Type to search.
-- **Volume bar and seek hint** that show briefly when you use the keys or the wheel.
-- **One line per place** in the config, and it applies when you save.
+desktop. 
 
 ## Install
-
-Tested with mpv 0.42 on Linux. The Windows part (accent and font) is written but not tested yet.
 
 1. Put this folder into `scripts/` of the mpv config folder.
 2. Copy `expressive-osc.conf` to `script-opts/`.
