@@ -59,8 +59,8 @@ function color.palette(accent)
     p.hover = mix(p.surface, p.primary, 0.44)
     p.press = mix(p.surface, p.primary, 0.50)
     p.track = mix(p.box, p.primary, 0.30)
-    p.track_hot = mix(p.box, p.primary, 0.60)
-    p.play_hot = mix(p.surface, p.primary, 0.78)
+    p.track_hot = mix(p.box, p.primary, 0.76)
+    p.play_hot = p.ink
     p.danger = color.hex("#ffb4ab")
     p.black = { 0, 0, 0 }
     return p

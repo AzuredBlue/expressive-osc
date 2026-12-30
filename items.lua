@@ -185,7 +185,13 @@ local function toggle(property) return function() run("cycle", property) end end
 function items.setup(shared, open)
     state, open_menu = shared, open
     items.all = {
-        title = { info = true, title = true, text = function() return state.title or "" end },
+        -- With more than one episode, the title opens their list.
+        title = { title = true, menu = "playlist", tip = "Episodes", info = function() return select(2, position()) < 2 end,
+            text = function() return state.title or "" end,
+            count = function()
+                local at, all = position()
+                return all > 1 and at .. "/" .. all or ""
+            end },
         elapsed = { info = true, text = function() return items.time(state.time or 0) end },
         remaining = { info = true, dim = true, when = function() return state.duration end,
             text = function() return "−" .. items.time((state.duration - (state.time or 0)) / (state.speed or 1)) end },

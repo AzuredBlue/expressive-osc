@@ -14,7 +14,7 @@ local LISTS = {
     ["skip"] = { "opening", "ending" },
 }
 local CHOICES = {
-    ["timeline"] = { "bottom", "top", "no" },
+    ["timeline"] = { "bottom", "above-buttons", "top", "no" },
     ["progress-line"] = { "window", "always", "no" },
     ["wave"] = { "yes", "no" },
 }
@@ -22,11 +22,11 @@ local NUMBERS = { size = { 70, 160 }, near = { 20, 300 } }
 
 local function defaults()
     return {
-        ["top-left"] = { { "title" } },
+        ["top-left"] = { { "previous", "next" }, { "title" } },
         ["top-center"] = {},
         ["top-right"] = { { "minimize", "maximize", "close" } },
         ["bottom-left"] = { { "elapsed", "remaining" } },
-        ["bottom-center"] = { { "previous", "playlist", "next" } },
+        ["bottom-center"] = {},
         ["bottom-right"] = { { "subtitles", "audio", "video", "quality" }, { "fullscreen" } },
         ["timeline-shows"] = { chapters = true, opening = true, ending = true, thumbnail = true },
         skip = { opening = true, ending = true },
