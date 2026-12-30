@@ -547,17 +547,23 @@ local function put(event) if event then out[#out + 1] = event end end
 
 -- mpv draws again after every command, which halves the rate while it is paused. So all that
 -- changes in a frame goes out as one list.
-local batch = {}
+local batch, filled = {}, 0 -- pieces, joined only once, in a table that does not have to grow again
+local function add(piece) filled = filled + 1 batch[filled] = piece end
 local function send(...)
-    local words = { "raw no-osd" }
-    for _, word in ipairs({ ... }) do words[#words + 1] = "`\1" .. word .. "\1`" end
-    batch[#batch + 1] = table.concat(words, " ")
+    add("raw no-osd")
+    for i = 1, select("#", ...) do
+        add(" `\1")
+        add((select(i, ...)))
+        add("\1`")
+    end
+    add(";")
 end
 local function flush()
-    if #batch == 0 then return end
+    if filled == 0 then return end
     -- Within a list mpv does not know who sends, so a single command would make a second layer.
-    mp.command(table.concat(batch, ";") .. ";ignore")
-    batch = {}
+    add("ignore")
+    mp.command(table.concat(batch, "", 1, filled))
+    filled = 0
 end
 
 -- An empty layer stays: after a removal mpv needs 6 ms to set it up again.
@@ -939,12 +945,12 @@ local function show_picture(time, x, y)
         local key = ("%.1f"):format(time)
         if key ~= picture.time then
             picture.time = key
-            mp.commandv("script-message-to", "thumbfast", "thumb", time, "", "", mp.get_script_name())
+            send("script-message-to", "thumbfast", "thumb", time, "", "", mp.get_script_name())
         end
         if x then place_picture() end
     elseif picture.time then
         picture.time, picture.at_x = nil, nil
-        mp.commandv("script-message-to", "thumbfast", "clear")
+        send("script-message-to", "thumbfast", "clear")
         if picture.drawn then send("overlay-remove", picture.id) end
         picture.drawn = false
     end
