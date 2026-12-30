@@ -936,45 +936,51 @@ local function show_picture(time, x, y)
     end
 end
 
--- Makes the pixels outside of the round corners clear.
-local function round_corners(data, w, h, r)
-    r = math.min(r, w / 2, h / 2)
-    local rows, n = {}, math.ceil(r)
-    local function faded(row, column, share)
-        local at = (row * w + column) * 4
-        local b, g, red, a = data:byte(at + 1, at + 4)
-        return string.char(math.floor(b * share), math.floor(g * share), math.floor(red * share), math.floor(a * share))
-    end
-    local function row(at, up)
-        local left, right = {}, {}
-        for i = 0, n - 1 do
-            local dx, dy = math.max(0, r - i - 0.5), math.max(0, r - up - 0.5)
-            local share = clamp(r - math.sqrt(dx * dx + dy * dy) + 0.5, 0, 1)
-            left[i + 1], right[n - i] = faded(at, i, share), faded(at, w - 1 - i, share)
+-- Makes the pixels outside of the round corners clear, in the n rows at the top or the bottom.
+local function round_rows(data, w, n, r, top)
+    local rows = {}
+    for at = 0, n - 1 do
+        local dy = math.max(0, r - (top and at or n - 1 - at) - 0.5)
+        local from, left, right, i = at * w * 4, "", "", 0
+        local function faded(column, share)
+            local b, g, red, a = data:byte(from + column * 4 + 1, from + column * 4 + 4)
+            return string.char(math.floor(b * share), math.floor(g * share), math.floor(red * share), math.floor(a * share))
         end
-        return table.concat(left) .. data:sub((at * w + n) * 4 + 1, ((at + 1) * w - n) * 4) .. table.concat(right)
+        while i < n do
+            local dx = math.max(0, r - i - 0.5)
+            local share = math.max(0, r - math.sqrt(dx * dx + dy * dy) + 0.5)
+            if share >= 1 then break end
+            left, right = left .. faded(i, share), faded(w - 1 - i, share) .. right
+            i = i + 1
+        end
+        rows[at + 1] = left .. data:sub(from + i * 4 + 1, from + (w - i) * 4) .. right
     end
-    for i = 0, n - 1 do rows[#rows + 1] = row(i, i) end
-    rows[#rows + 1] = data:sub(n * w * 4 + 1, (h - n) * w * 4)
-    for i = n - 1, 0, -1 do rows[#rows + 1] = row(h - 1 - i, i) end
     return table.concat(rows)
 end
 
 local function take_picture(json)
     local new = utils.parse_json(json)
     if not picture.time or type(new) ~= "table" or not new.width then return end
-    local from = io.open(new.thumbnail .. ".bgra", "rb")
-    if not from then return end
-    local data = from:read("*a")
-    from:close()
-    if #data ~= new.width * new.height * 4 then return end
-    local file = new.thumbnail .. ".round"
-    local to = io.open(file, "wb")
-    if not to then return end
+    local from, file, w, h = new.thumbnail .. ".bgra", new.thumbnail .. ".round", new.width, new.height
+    local info = utils.file_info(from)
+    if not info or info.size ~= w * h * 4 then return end
+    -- Ours from here on: thumbfast makes a new file for the next one. Windows does not rename over a file.
+    os.remove(file)
+    os.rename(from, file)
+    local taken = io.open(file, "r+b")
+    if not taken then return end
     picture.scale = new.scale_factor or 1
-    to:write(round_corners(data, new.width, new.height, 10 * S / picture.scale))
-    to:close()
-    picture.file, picture.w, picture.h, picture.id, picture.at_x = file, new.width, new.height, new.overlay_id, nil
+    local r = math.min(10 * S / picture.scale, w / 2, h / 2)
+    local n = math.ceil(r)
+    for _, top in ipairs({ true, false }) do
+        local start = top and 0 or (h - n) * w * 4
+        taken:seek("set", start)
+        local rows = round_rows(taken:read(n * w * 4), w, n, r, top)
+        taken:seek("set", start)
+        taken:write(rows)
+    end
+    taken:close()
+    picture.file, picture.w, picture.h, picture.id, picture.at_x = file, w, h, new.overlay_id, nil
     if picture.x then place_picture() end
 end
 
