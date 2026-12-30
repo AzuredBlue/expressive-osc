@@ -6,6 +6,8 @@ local ui = assert(loadfile(theme.dir .. "/widgets.lua"))(theme)
 local draw = ui.draw
 local overlay = mp.create_osd_overlay("ass-events")
 overlay.z = 54
+local top = mp.create_osd_overlay("ass-events")
+top.z, top.data = 55, nil
 local owner = "user-data/expressive-osc/panel"
 local name = mp.get_script_name()
 local appear = ui.spring(0, 330, 27, 0.005)
@@ -13,8 +15,18 @@ local width = ui.spring(0, 330, 27, 0.05)
 local paint, alarm, ticker, last, period, panel
 local current, swap
 local checked, due, paused = -1, 0
-local lines
+local lines, above
 local function put(event) lines[#lines + 1] = event end
+-- For the parts that change often: they are sent alone when paint returns true, and the rest stays as it is.
+local function put_above(event) above[#above + 1] = event end
+
+-- An empty layer stays: after a removal mpv needs 6 ms to set it up again, in the middle of the motion.
+local function update(layer, events, w, h)
+    local data = table.concat(events, "\n")
+    if data == layer.data and w == layer.res_x and h == layer.res_y then return end
+    layer.data, layer.res_x, layer.res_y = data, w, h
+    layer:update()
+end
 
 local function frame()
     local now = mp.get_time()
@@ -24,13 +36,9 @@ local function frame()
     if appear.t == 0 and p <= appear.rest then return ui.clear() end
     local w, h = theme.w, theme.h
     if w < 1 or h < 1 then return end
-    lines, draw.font = {}, theme.font
-    paint(put, theme, w, h, dt, p, math.max(0, math.min(1, p)))
-    local data = table.concat(lines, "\n")
-    if data ~= overlay.data or w ~= overlay.res_x or h ~= overlay.res_y then
-        overlay.data, overlay.res_x, overlay.res_y = data, w, h
-        overlay:update()
-    end
+    lines, above, draw.font = {}, {}, theme.font
+    if not paint(put, theme, w, h, dt, p, math.max(0, math.min(1, p)), put_above) then update(overlay, lines, w, h) end
+    if panel then update(top, above, w, h) end
     local sent = mp.get_time()
     due = ui.next_frame(paused, period, due, now, sent)
     if ui.moving then
@@ -65,7 +73,8 @@ function ui.clear()
     ticker:kill()
     if alarm then alarm:kill() alarm = nil end
     mp.unobserve_property(changed)
-    overlay:remove()
+    update(overlay, {}, overlay.res_x, overlay.res_y)
+    if panel then update(top, {}, overlay.res_x, overlay.res_y) end
     if panel then
         local active = mp.get_property_native(owner)
         if active and active.name == name then mp.set_property_native(owner, false) end
@@ -84,7 +93,7 @@ end
 function ui.panel(fn)
     ui.clear()
     panel = { name = name }
-    appear.rest = 0.00015
+    appear.rest = 0.0006 -- a third of a pixel, the rest of the way was a quarter of all frames
     show(fn)
 end
 
@@ -95,14 +104,13 @@ function ui.capture(held, areas)
     if panel.areas then mp.set_property_native(owner, panel) end
 end
 
--- Keep the contents in place and reveal them from a point on the left edge.
+-- Keep the contents in place and reveal them from a point on the left edge. They go behind the clip it returns.
 function ui.grow(put, C, S, x, y, w, h, p, anchor)
     local wide = 40 * S + (w - 40 * S) * p
     local top = y + (anchor or 0) * (1 - p)
     local a = ui.surface(put, C, S, x, top, wide, h * p, h)
-    if p >= 1 or a == 0 then return put, a end
-    local clip = ("{\\clip(%.1f,%.1f,%.1f,%.1f)}"):format(x + 6 * S, top + 6 * S, x + wide - 6 * S, top + h * p - 6 * S)
-    return function(event) if event then put(clip .. event) end end, a
+    if p >= 1 or a == 0 then return a, "" end
+    return a, ("{\\clip(%.1f,%.1f,%.1f,%.1f)}"):format(x + 6 * S, top + 6 * S, x + wide - 6 * S, top + h * p - 6 * S)
 end
 
 function ui.close()

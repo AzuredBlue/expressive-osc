@@ -47,7 +47,7 @@ Check `local t = mp.get_property_native("user-data/expressive-osc/ui")` when sho
 If `t` exists and `t.version == 1`, load `local ui = assert(loadfile(t.dir .. "/ui.lua"))(t)`
 once and reuse it. `ui.message("Playing", "2/5", 2)` replaces the previous message in place.
 
-For a panel, pass `ui.panel(function(put, theme, w, h, dt, progress, opacity) ... end)`.
+For a panel, pass `ui.panel(function(put, theme, w, h, dt, progress, opacity, put_above) ... end)`. What changes often can go to `put_above`: when the function returns `true`, only that is sent and the rest stays as it was.
 Use `theme.colors`, `theme.scale`, `put(ui.draw.text(...))` and the helpers in `widgets.lua`.
 Handle input in your script. Match your mouse sections with `ui.capture(false, { { x0=10, y0=60, x1=320, y1=400 } })`
 in screen pixels. Call `ui.capture(true)` on press and `ui.capture(false)` on release.
