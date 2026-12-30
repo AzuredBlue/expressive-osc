@@ -709,21 +709,23 @@ local function draw_piece(piece, dt, now)
     local x, y, w, h = place(piece, true)
     if not x then return end
     if piece.zone == "top" then
-        y = -(1 - math.min(p, 1.12)) * 60 * S
+        draw.down = draw.eighth(-(1 - math.min(p, 1.12)) * 60 * S)
         local a = clamp(p * 8, 0, 1)
         draw.edge_height = h
         -- the plate keeps the shape of the button in its corner, also when that is pressed
         local corner = piece.side == "right" and list[1].l.x or list[#list].r.x
         local path = draw.edge(x, x + w, y + h, (corner + 6) * S, 16 * S, piece.side == "left", piece.side == "right", W)
-        put(draw.shadow(path, a, 5 * S, nil, draw.hole(x, 0, w, y + h, (corner + 6) * S)))
+        put(draw.shadow(path, a, 5 * S, nil, draw.hole(x, 0, w, h + draw.down, (corner + 6) * S)))
         put(draw.shape(path, C.surface, a))
         draw_segments(list, x + 6 * S, y + 6 * S, dt, a, now)
     else
         local a = clamp(p, 0, 1)
-        y = y + (1 - a) * 12 * S
+        draw.down = draw.eighth((1 - a) * 12 * S)
         plate(x, y, w, h, (list[1].l.x + 4) * S, a, nil, (list[#list].r.x + 4) * S)
         draw_segments(list, x + 4 * S, y + 4 * S, dt, a, now)
     end
+    y = y + draw.down
+    draw.down = 0
     if p > 0.3 then segment_hits(piece, list, x, y, w, h) end
 end
 
@@ -875,9 +877,10 @@ local function draw_timeline(dt, now)
     local duration = state.duration
     if a <= 0.004 and jump.step == 0 then head:set(state.time or 0) end -- or it runs there from where it was last seen
     if a <= 0.004 or not duration or duration <= 0 then return end
-    y = y + (1 - a) * (timeline.zone == "top" and -12 or 12) * S
     local card = thumb.card
+    local away = draw.eighth((1 - a) * (timeline.zone == "top" and -12 or 12) * S)
     local whole, base -- the plate, and where it stands in the list
+    if card then y = y + away else draw.down = away end -- the card has its own way
     if card and card.joined then
         put(draw.shadow(draw.rect(x, y, w, h, 18 * S), a, 5 * S, nil, draw.hole(x, y, w, h, 18 * S)))
         if a == 1 and card.x - x >= 30 * S and x + w - card.x - card.w >= 30 * S then
@@ -992,6 +995,8 @@ local function draw_timeline(dt, now)
         if jump.step > 0 then put(draw.shape(draw.rect(at + size / 2 - S, middle - size / 2, 2 * S, size, S), C.surface, b)) end
         put(draw.text(jump_text(), at + 11 * S, middle, 16 * S, C.surface, b, { an = 4, weight = 600 }))
     end
+    y = y + draw.down
+    draw.down = 0
 
     if timeline.want then -- not when only a key has opened it
         add_hit(x, y, x + w, y + h, { id = "timeline", timeline = true })
@@ -1247,7 +1252,7 @@ local function layout_preview(dt)
     card.x = math.floor(clamp(pointer - card.w / 2, 12 * S, math.max(12 * S, W - 12 * S - card.w)))
 
     local _, line_y, _, line_h = place(timeline)
-    line_y = line_y + (1 - clamp(timeline.p.x, 0, 1)) * (timeline.zone == "top" and -12 or 12) * S
+    line_y = line_y + draw.eighth((1 - clamp(timeline.p.x, 0, 1)) * (timeline.zone == "top" and -12 or 12) * S)
     card.top = timeline.zone == "top"
     -- Thumbnails draw above every ASS overlay, even the panel.
     if panel and card.picture then

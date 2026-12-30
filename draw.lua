@@ -99,10 +99,15 @@ function draw.polygon(points)
     return table.concat(out, " ") .. " "
 end
 
+-- How far down everything is drawn from here on: what slides in keeps its paths, see draw.shape.
+-- In eighths of a pixel, as libass places everything: a smaller step would send all again for the same picture.
+draw.down = 0
+function draw.eighth(v) return math.floor(v * 8 + 0.5) / 8 end
+
 -- x and y move the path: mpv keeps the finished picture of one that only moves, and draws a changed one anew.
 function draw.shape(path, fill, a, extra, x, y)
     if path == "" or a <= 0.004 then return nil end
-    return ("{\\an7\\pos(%.2f,%.2f)\\bord0\\shad0\\1c%s\\1a%s%s\\p5}%s"):format(x or 0, y or 0, color.ass(fill), alpha(a), extra or "", path)
+    return ("{\\an7\\pos(%.2f,%.2f)\\bord0\\shad0\\1c%s\\1a%s%s\\p5}%s"):format(x or 0, (y or 0) + draw.down, color.ass(fill), alpha(a), extra or "", path)
 end
 
 -- Leaves out what lies under something solid with corners of r. mpv sends every pixel of every layer to the
@@ -223,8 +228,8 @@ end
 function draw.icon(name, x, y, scale, rotation, ink, a, extra)
     if a <= 0.004 then return nil end
     local c, t = color.ass(ink), alpha(a)
-    return ("{\\an7\\pos(0,0)\\shad0\\bord%.2f\\1c%s\\3c%s\\1a%s\\3a%s%s\\p5}%s"):format(
-        0.9 * scale, c, c, t, t, extra or "", icon_path(name, x, y, scale, rotation))
+    return ("{\\an7\\pos(0,%.2f)\\shad0\\bord%.2f\\1c%s\\3c%s\\1a%s\\3a%s%s\\p5}%s"):format(
+        draw.down, 0.9 * scale, c, c, t, t, extra or "", icon_path(name, x, y, scale, rotation))
 end
 
 -- Text -----------------------------------------------------------------------
@@ -282,7 +287,7 @@ function draw.text(text, x, y, size, ink, a, o)
     if a <= 0.004 or text == "" then return nil end
     o = o or {}
     return ("{\\an%d\\pos(%.2f,%.2f)\\q2%s\\1c%s\\1a%s%s}%s"):format(
-        o.an or 5, x, y - font().drop * size, style(size, o.weight), color.ass(ink), alpha(a), o.extra or "", escape(text))
+        o.an or 5, x, y - font().drop * size + draw.down, style(size, o.weight), color.ass(ink), alpha(a), o.extra or "", escape(text))
 end
 
 -- Slow, about 5 ms, so every answer is kept.
