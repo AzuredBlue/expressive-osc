@@ -360,6 +360,7 @@ local function menu_reveal()
 end
 
 local panel, publish
+local covered = false -- something is in the top left corner, so messages of scripts go below it
 local menu_keys = {}
 local function close_menu()
     if not menu.open then return end
@@ -1537,7 +1538,9 @@ local function reveal(now)
         -- the bottom opens as one
         local key = (piece.zone == "bottom" or piece.timeline) and piece.zone or piece
         if x then near[key] = math.min(near[key] or math.huge, gap_to(x, y, w, h)) end
+        piece.corner = x and piece.zone == "top" and x < 330 * S
     end
+    local corner = false
     local limit = math.min(c.near * HIDPI, H * 0.13)
     for _, piece in ipairs(pieces) do
         local distance = near[(piece.zone == "bottom" or piece.timeline) and piece.zone or piece] or math.huge
@@ -1559,6 +1562,11 @@ local function reveal(now)
             local top = piece.zone == "top" and not piece.timeline
             piece.p.k, piece.p.d = jumping and 900 or top and 260 or 240, jumping and 60 or top and 24 or 31
         end
+        corner = corner or piece.corner and piece.p.t == 1
+    end
+    if corner ~= covered then
+        covered = corner
+        publish()
     end
 end
 
@@ -1728,7 +1736,7 @@ publish = function()
     local top = above()
     -- A horizontal volume bar is centred. Narrow windows need the next row.
     if c.volume == "top" and W < 992 * S then top = above() + 48 end
-    local message = top
+    local message = covered and top or 12
     if menu.open and not menu.up then
         local _, tall = menu_size()
         message = math.max(top, above() + tall / S + 8)

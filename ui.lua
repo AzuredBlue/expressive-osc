@@ -12,6 +12,7 @@ local owner = "user-data/expressive-osc/panel"
 local name = mp.get_script_name()
 local appear = ui.spring(0, 330, 27, 0.005)
 local width = ui.spring(0, 330, 27, 0.05)
+local down = ui.spring(0, 260, 24, 0.05) -- moves like the title, which pushes the message out of its corner
 local paint, alarm, ticker, last, period, panel
 local current, swap
 local checked, due, paused = -1, 0
@@ -128,6 +129,7 @@ function ui.message(text, detail, seconds)
         ui.clear()
         appear.rest = 0.005
         width:set(0)
+        down:set(0)
         current = next_message
     end
     alarm = mp.add_timeout(seconds or 2, ui.close)
@@ -144,7 +146,9 @@ function ui.message(text, detail, seconds)
         width.t = current == next_message and needed or math.max(needed, (measure(next_message)))
         if width.x == 0 then width:set(width.t) end
         local wide = math.max(needed, width:step(dt))
-        local x, y = (info.left - (1 - p) * 12) * S, info.message * S
+        down.t = info.message * S
+        if down.x == 0 then down:set(down.t) end
+        local x, y = (info.left - (1 - p) * 12) * S, down:step(dt)
         ui.plate(emit, S, x, y, wide, 40 * S, 20 * S, a, C.surface)
         emit(draw.text(label, x + 16 * S, y + 20 * S, 14 * S, C.ink, ink, { an = 4, weight = 600 }))
         if current.detail then
