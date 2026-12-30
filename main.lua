@@ -1510,8 +1510,10 @@ local function draw_line()
     local shown = c["progress-line"] == "always" or c["progress-line"] == "window" and not state.fullscreen
     if not shown or not state.duration or state.duration <= 0 then return end
     local a = 1 - (timeline and clamp(timeline.p.x, 0, 1) or 0)
-    local h = math.max(2, math.floor(2 * S + 0.5))
-    put(draw.shape(draw.rect(0, H - h, math.floor(W * clamp((state.time or 0) / state.duration, 0, 1)), h, 0), C.primary, a))
+    local h = math.max(4, math.floor(4 * S + 0.5))
+    local at = math.floor(W * clamp((state.time or 0) / state.duration, 0, 1))
+    put(draw.shape(draw.rect(0, H - h, at, h, 0, h / 2), C.primary, a))
+    put(draw.shape(draw.rect(at + h, H - h, W - at - h, h, h / 2, 0), C.track, a))
 end
 
 -- Frame ----------------------------------------------------------------------
