@@ -7,7 +7,14 @@ desktop.
 
 ## Install
 
-1. Put this folder into `scripts/` of the mpv config folder.
+Needs mpv 0.38 or newer.
+
+1. Put this folder into `scripts/` of the mpv config folder, `~/.config/mpv` or on Windows `%APPDATA%\mpv`:
+
+       git clone https://github.com/AzuredBlue/expressive-osc ~/.config/mpv/scripts/expressive-osc
+
+   It must be called `expressive-osc`, because mpv names the script after it. The ZIP from GitHub unpacks
+   as `expressive-osc-main`: rename it, or the commands below do nothing.
 2. Copy `expressive-osc.conf` to `script-opts/`.
 3. Add this to `mpv.conf`. It hides mpv's own controls and the window's title bar:
 
