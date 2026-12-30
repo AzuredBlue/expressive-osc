@@ -1679,11 +1679,10 @@ end
 ticker = mp.add_timeout(1, frame)
 ticker:kill()
 
-local measured
 local checked = -1
 local function find_period()
     checked = mp.get_time()
-    period, measured = ui.period(measured)
+    period = ui.period()
 end
 
 wake = function(seconds, pointer)
@@ -1872,10 +1871,7 @@ observe("chapter-list", "native", update_chapters)
 observe("path", "string", function() items.file_changed() end)
 observe("osd-dimensions", "native", resize)
 observe("display-hidpi-scale", "number", resize)
-observe("display-fps", "number", function()
-    measured = nil
-    find_period()
-end)
+observe("display-fps", "number", find_period)
 
 local function update_title() state.title = mp.command_native({ "expand-text", mp.get_property("title", "${media-title}") }) end
 observe("media-title", "string", update_title)
