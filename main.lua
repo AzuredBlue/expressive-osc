@@ -18,6 +18,9 @@ local wake, ticker
 
 local function clamp(x, a, b) return math.max(a, math.min(b, x)) end
 local function lerp(a, b, t) return a + (b - a) * t end
+-- mpv keeps the picture of every shape it has drawn, and has it already when a size comes back. So on its way a size goes in
+-- quarters of a pixel: each edge moves by an eighth, which is as fine as libass places anything.
+local function quarter(v, moving) return moving and math.floor(v * 4 + 0.5) / 4 or v end
 local function value(v) if type(v) == "function" then return v() end return v end
 
 -- Springs --------------------------------------------------------------------
@@ -853,6 +856,51 @@ local function joined(card, x, y, w, h)
     return draw.rounded(p)
 end
 
+-- The same while they fade in or out. Nothing may lie on something else then, and a shape as wide as the screen must not change
+-- for every picture. So these are finished shapes that move, cut at whole pixels: the plate, the card, and between them its feet.
+local function fading(card, x, y, w, h, away, a)
+    local top = timeline.zone == "top"
+    local near = (top and y + h or y) + away
+    local tip = top and card.y + card.h or card.y
+    local tall = math.abs(tip - near)
+    local full, foot = card.full + 24 * S, 12 * S
+    local at = top and tip - full or tip
+    local ends = card.x - x < 30 * S or x + w - card.x - card.w < 30 * S -- a round end of the plate meets a foot of the card
+    local beside = ends and 50 * S or foot
+    local x0, x1 = math.floor(card.x - beside), math.ceil(card.x + card.w + beside) -- around the card
+    -- the part of the screen between two heights over the edge of the timeline
+    local function band(from, to, left, right)
+        local base, up = math.floor(near), top and 1 or -1
+        local y0, y1 = base + up * math.floor(from), base + up * math.floor(to)
+        return ("\\clip(%d,%d,%d,%d)"):format(left, math.min(y0, y1), right, math.max(y0, y1))
+    end
+    local function shadow(tall, y, cut)
+        put(draw.shape(draw.rect(0, 0, card.w, tall, 14 * S), C.black, a * 0.34, ("\\blur%.1f%s"):format(5 * S, cut), card.x, y))
+    end
+    if tall < 28 * S then shadow(card.h, card.y, "")
+    else -- both ends of the card at their places, and cut between them
+        shadow(full, at, band(14 * S, 9999, 0, W))
+        shadow(full, top and card.y or card.y + card.h - full, band(-9999, 14 * S, 0, W))
+    end
+    local plate = draw.rect(x, y, w, h, 18 * S)
+    put(draw.shape(plate, C.surface, a, ("\\clip(0,0,%d,%d)"):format(x0, H), 0, away))
+    put(draw.shape(plate, C.surface, a, ("\\clip(%d,0,%d,%d)"):format(x1, W, H), 0, away))
+    if ends or card.up > 0 or tall < 28 * S then -- or a card that is hardly there: this part changes
+        local left, right = math.max(x, x0 - 40 * S), math.min(x + w, x1 + 40 * S)
+        put(draw.shape(joined(card, left, y + away, right - left, h), C.surface, a, ("\\clip(%d,0,%d,%d)"):format(x0, x1, H)))
+        return
+    end
+    put(draw.shape(plate, C.surface, a, band(-9999, -4 * S, x0, x1), 0, away))
+    local key = ("%.2f %.2f"):format(card.w, S)
+    if key ~= feet.whole then
+        local v = top and 1 or -1
+        feet.whole, feet.skirt = key, draw.rounded({ { -60 * S, 0, 0 }, { 0, 0, foot }, { 0, v * 40 * S, 0 }, { card.w, v * 40 * S, 0 },
+            { card.w, 0, foot }, { card.w + 60 * S, 0, 0 }, { card.w + 60 * S, -v * 20 * S, 0 }, { -60 * S, -v * 20 * S, 0 } })
+    end
+    put(draw.shape(feet.skirt, C.surface, a, band(-4 * S, 13 * S, x0, x1), card.x, near))
+    put(draw.shape(draw.rect(0, 0, card.w, full, 14 * S), C.surface, a, band(13 * S, 9999, x0, x1), card.x, at))
+end
+
 -- Half of the gap between two chapters.
 local function air(seg, other) return not other and 0 or (seg.hot or other.hot) and 2.5 * S or 1.5 * S end
 
@@ -880,11 +928,12 @@ local function draw_timeline(dt, now)
     local card = thumb.card
     local away = draw.eighth((1 - a) * (timeline.zone == "top" and -12 or 12) * S)
     local whole, base -- the plate, and where it stands in the list
-    if card then y = y + away else draw.down = away end -- the card has its own way
-    if card and card.joined then
+    if card and card.joined and a < 1 then
+        put(draw.shadow(draw.rect(x, y, w, h, 18 * S), a, 5 * S, 0, nil, away))
+        fading(card, x, y, w, h, away, a)
+    elseif card and card.joined then
         put(draw.shadow(draw.rect(x, y, w, h, 18 * S), a, 5 * S, nil, draw.hole(x, y, w, h, 18 * S)))
-        if a == 1 and card.x - x >= 30 * S and x + w - card.x - card.w >= 30 * S then
-            -- not while they fade: two shapes would show where they overlap. And not at the round ends.
+        if card.x - x >= 30 * S and x + w - card.x - card.w >= 30 * S then -- not at the round ends
             local body = slide(card, timeline.zone == "top" and y + h or y, timeline.zone == "top")
             whole = draw.rect(x, y, w, h, 18 * S)
             put(draw.shape(whole, C.surface, a))
@@ -897,9 +946,11 @@ local function draw_timeline(dt, now)
             base = #out
         end
     else
+        draw.down = away
         plate(x, y, w, h, 18 * S, a)
         whole, base = draw.rect(x, y, w, h, 18 * S), #out
     end
+    draw.down = away
     local first_track = #out + 1
 
     local middle, open, left, width = y + h / 2, lerp(0.3, 1, a), 22 * S, W - 44 * S
@@ -914,7 +965,7 @@ local function draw_timeline(dt, now)
     grab.t = drag and now - seek.started > 0.12 and 1 or 0 -- not for a click
     if drag and grab.t == 0 then ui.moving = true end
     grab:step(dt)
-    local hx, thick, tall = X(head.x), lerp(4, 6, grab.x) * S, lerp(28, 30, grab.x) * S * lerp(0.4, 1, a)
+    local hx, thick, tall = X(head.x), lerp(4, 6, grab.x) * S, quarter(lerp(28, 30, grab.x) * S * lerp(0.4, 1, a), a < 1 or grab.x ~= grab.t)
     local jumping, digits = jump.step ~= 0, nil
     if jumping then
         local show = now < jump.stop
@@ -948,12 +999,27 @@ local function draw_timeline(dt, now)
             * math.sin((px - left) / S / 46 * 2 * math.pi - wave.phase)
     end
 
+    -- The bars are as wide as the screen, so they must not change with the playhead: each chapter is one shape, cut off left and right of
+    -- it at a whole pixel. Only what is between the cuts is drawn anew.
+    local cut0, cut1 = waving and 0 or math.floor(hx - gap - 12 * S), math.ceil(hx + gap + 12 * S)
     local segs = timeline_parts()
     local at = thumb.time
-    local paths = { track = {}, track_hot = {}, primary = {}, play_hot = {} }
+    local lists = {}
     local longest, cover = 0, nil
     local function covers(x0, w0, top, sh, round)
         if w0 > longest then longest, cover = w0, draw.hole(x0, top, w0, sh, round) end
+    end
+    local function bar(name, path) -- all of a colour are one shape
+        lists[name] = lists[name] or {}
+        table.insert(lists[name], path)
+    end
+    local function bars(name, path)
+        local rest = name == "track" or name == "track_hot"
+        put(draw.shape(path, C[name], a, rest and ("\\clip(%d,0,%d,%d)"):format(cut1, W, H) or ("\\clip(0,0,%d,%d)"):format(cut0, H)))
+    end
+    -- between the cuts: from x to the right, or to the left with side -1. It keeps its shape while it moves with the playhead.
+    local function piece(w0, x0, side, top, sh, l, r, name)
+        put(draw.shape(draw.rect(side * w0, top, w0, sh, l, r), C[name], a, ("\\clip(%d,0,%d,%d)"):format(cut0, cut1, H), x0))
     end
     for i, seg in ipairs(segs) do
         local swell = timeline.swell[i]
@@ -961,27 +1027,30 @@ local function draw_timeline(dt, now)
         swell.t = at and at >= seg.from and at < seg.to and 1 or 0
         swell:step(dt)
         local first, final = i == 1, i == #segs
-        local sh = (seg.hot and 12 + 6 * swell.x or 16 + 6 * swell.x) * S * open
-        local inner, cut = seg.hot and sh / 2 or lerp(3, 9, clamp(swell.x, 0, 1)) * S, 3 * S
+        local swells = a < 1 or swell.x ~= swell.t
+        local sh = quarter((seg.hot and 12 + 6 * swell.x or 16 + 6 * swell.x) * S * open, swells)
+        local inner, cut = seg.hot and sh / 2 or quarter(lerp(3, 9, clamp(swell.x, 0, 1)) * S, swells), 3 * S
         local x0, x1 = X(seg.from) + air(seg, segs[i - 1]), X(seg.to) - air(seg, segs[i + 1])
         if x1 - x0 < 2 * S then x1 = x0 + 2 * S end -- very short chapters stay visible
         local rl, rr, top = first and sh / 2 or inner, final and sh / 2 or inner, middle - sh / 2
+        local path, add = draw.rect(x0, top, x1 - x0, sh, rl, rr), swell.x ~= swell.t and bars or bar -- one that swells does not change the others
+        if x0 < cut0 then add(seg.hot and "play_hot" or "primary", path) end
+        if x1 > cut1 then add(seg.hot and "track_hot" or "track", path) end
         if x0 < hx - gap - (jumping and 6 * S or 0) then
             local stop = math.min(x1, hx - gap)
-            local list = seg.hot and paths.play_hot or paths.primary
             local r = stop < x1 and cut or rr
-            list[#list + 1] = waving and wavy(x0, top, stop - x0, sh, rl, r, lift) or draw.rect(x0, top, stop - x0, sh, rl, r)
+            if waving then put(draw.shape(wavy(x0, top, stop - x0, sh, rl, r, lift), C[seg.hot and "play_hot" or "primary"], a))
+            elseif stop > cut0 then piece(math.min(stop - x0, 40 * S), stop, -1, top, sh, stop - x0 > 40 * S and 0 or rl, r, seg.hot and "play_hot" or "primary") end
             if not waving then covers(x0, stop - x0, top, sh, math.max(rl, r)) end
         end
         if x1 > hx + gap + (x0 < hx and 6 * S or 0) then -- no crumbs next to the playhead
             local start = math.max(x0, hx + gap)
-            local list = seg.hot and paths.track_hot or paths.track
-            list[#list + 1] = draw.rect(start, top, x1 - start, sh, start > x0 and cut or rl, rr)
+            if start < cut1 then piece(math.min(x1 - start, 40 * S), start, 0, top, sh, start > x0 and cut or rl, x1 - start > 40 * S and 0 or rr, seg.hot and "track_hot" or "track") end
             covers(start, x1 - start, top, sh, math.max(rl, rr, cut))
         end
     end
     if a == 1 and cover then out[base] = draw.shape(whole, C.surface, a, cover) end
-    for name, list in pairs(paths) do put(draw.shape(table.concat(list), C[name], a)) end
+    for name, list in pairs(lists) do bars(name, table.concat(list)) end
 
     -- Where the pointer is. Drawn later, with the card: then the long bars are only sent when they change themselves.
     -- Not where it would leave a crumb: next to the playhead, or at the round ends.
