@@ -10,19 +10,27 @@ local function clamp(x, a, b) return math.max(a, math.min(b, x)) end
 
 local function alpha(a) return ("&H%02X&"):format(math.floor((1 - clamp(a, 0, 1)) * 255 + 0.5)) end
 
+local rects = {}
+
 -- A rectangle whose left and right corners have their own radius.
 function draw.rect(x, y, w, h, l, r)
     if w < 0.5 or h < 0.5 then return "" end
     r = r or l
     local most = math.min(w, h) / 2
     l, r = clamp(l, 0, most), clamp(r, 0, most)
+    -- Keep a bounded set of recent paths, even when the window is moving.
+    local slot = math.floor(x + y) % 512
+    local prev = rects[slot]
+    if prev and prev.x == x and prev.y == y and prev.w == w and prev.h == h and prev.l == l and prev.r == r then return prev.path end
     local x2, y2, a, b = x + w, y + h, l * K, r * K
-    return ("m %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f "
+    local path = ("m %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f "
         .. "l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f "):format(
         x + l, y, x2 - r, y, x2 - b, y, x2, y + b, x2, y + r,
         x2, y2 - r, x2, y2 - b, x2 - b, y2, x2 - r, y2,
         x + l, y2, x + a, y2, x, y2 - a, x, y2 - l,
         x, y + l, x, y + a, x + a, y, x + l, y)
+    rects[slot] = { x = x, y = y, w = w, h = h, l = l, r = r, path = path }
+    return path
 end
 
 -- A piece of the top edge: it flows into the edge of the window through inverted corners.
@@ -136,25 +144,34 @@ local function trace(path)
     return lines
 end
 
-local traced = {}
+local traced, paths = {}, {}
 
--- There and back again leaves nothing to fill, so only the outline shows: a stroke.
-function draw.icon(name, x, y, scale, rotation, ink, a, extra)
-    if a <= 0.004 then return nil end
+local function icon_path(name, x, y, scale, rotation)
+    local prev = paths[name]
+    if prev and prev.x == x and prev.y == y and prev.scale == scale and prev.rotation == rotation then return prev.path end
     traced[name] = traced[name] or trace(draw.icons[name])
     local cos, sin = math.cos(rotation) * scale, math.sin(rotation) * scale
     local out = {}
-    local function put(p, first)
-        local dx, dy = p[1] - 12, p[2] - 12
-        out[#out + 1] = ("%s%.2f %.2f"):format(first and "m " or "l ", x + dx * cos - dy * sin, y + dx * sin + dy * cos)
-    end
     for _, line in ipairs(traced[name]) do
-        for i, p in ipairs(line) do put(p, i == 1) end
-        for i = #line - 1, 1, -1 do put(line[i]) end
+        local start = #out
+        for i, p in ipairs(line) do
+            local dx, dy = p[1] - 12, p[2] - 12
+            out[start + i] = ("l %.2f %.2f"):format(x + dx * cos - dy * sin, y + dx * sin + dy * cos)
+        end
+        -- Retrace the line so only the stroke shows.
+        for i = #line - 1, 1, -1 do out[#out + 1] = out[start + i] end
+        out[start + 1] = "m" .. out[start + 1]:sub(2)
     end
+    local path = table.concat(out, " ")
+    paths[name] = { x = x, y = y, scale = scale, rotation = rotation, path = path }
+    return path
+end
+
+function draw.icon(name, x, y, scale, rotation, ink, a, extra)
+    if a <= 0.004 then return nil end
     local c, t = color.ass(ink), alpha(a)
     return ("{\\an7\\pos(0,0)\\shad0\\bord%.2f\\1c%s\\3c%s\\1a%s\\3a%s%s\\p1}%s"):format(
-        0.9 * scale, c, c, t, t, extra or "", table.concat(out, " "))
+        0.9 * scale, c, c, t, t, extra or "", icon_path(name, x, y, scale, rotation))
 end
 
 -- Text -----------------------------------------------------------------------
