@@ -346,7 +346,7 @@ function run.on(now, busy)
 end
 local jump = { step = 0, stop = 0, open = spring(0), w = spring(0, nil, nil, PX), a = 0 } -- the seconds of a seek with keys, in the playhead
 local grab = spring(0, nil, nil, 0.04) -- two pixels: do not draw on for less than can be seen
-local wave = { phase = 0, front = 0, energy = 0 }
+local wave = { at = 0, phase = 0, front = 0, energy = 0 }
 local volume = { a = 0, p = spring(0), level = spring(0, 900, 52), stop = 0 }
 local menu = { h = spring(0, 330, 27, PX), w = spring(0, 330, 27, PX), x = spring(0, 330, 27, PX), scroll = spring(0, 420, 40), query = "" }
 
@@ -1001,10 +1001,12 @@ local function draw_timeline(dt, now)
     local waving = c.wave == "yes"
     if waving then
         local front = clamp(wave.front + (state.pause and not drag and 1 or -1) * dt * 1100 * S, 0, W + 90 * S)
-        if front ~= wave.front or not state.pause or drag then ui.moving = true end
+        if front ~= wave.front or drag or wave.energy > 0.01 then ui.moving = true end
+        if not state.pause then run.pixel = 0 end -- it creeps: as often as a film has pictures is enough
         wave.front = front
         wave.energy = lerp(wave.energy, drag and 1.6 or 0, 1 - math.exp(-dt * 9))
-        if not state.pause or drag then wave.phase = wave.phase + dt * (drag and 7 or 2.6) end
+        if not state.pause or drag then wave.phase = wave.phase + math.min(now - wave.at, 0.1) * (drag and 7 or 2.6) end
+        wave.at = now
     end
     local function lift(px)
         local q = hx - px

@@ -214,3 +214,21 @@ test("progress line: it runs smoothly in a short clip", function()
     end
     assert(seen > 10 and seen < 16, seen .. " pictures in 90 refreshes, 12 are 24 per second")
 end)
+
+-- How many of the refreshes in one second bring a new picture of a layer.
+local function pictures(M, layer)
+    local seen, before = 0, nil
+    for _ = 1, 180 do
+        M.run(1 / 180)
+        if M.layers[layer] ~= before then seen, before = seen + 1, M.layers[layer] end
+    end
+    return seen
+end
+
+test("wave: it creeps, so it is not drawn for every refresh", function()
+    local M = T.start({ hz = 180, conf = "wave=yes\n" })
+    M.mouse(700, 995)
+    M.run(3)
+    local seen = pictures(M, 52)
+    assert(seen > 18 and seen < 32, seen .. " pictures in a second, 24 are enough")
+end)
