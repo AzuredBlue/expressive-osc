@@ -1824,7 +1824,7 @@ end
 function items.all_buttons(buttons)
     for name in pairs(items.all) do if name:match("^button%-") then items.all[name] = nil end end
     for name, button in pairs(buttons) do
-        local item = { tip = button.command, act = function() mp.command(button.command) end }
+        local item = { act = function() mp.command(button.command) end }
         if draw.icons[button.label] then item.icon = button.label else item.text = function() return button.label end end
         items.all[name] = item
     end
