@@ -983,11 +983,11 @@ local function draw_timeline(dt, now)
     if a == 1 and cover then out[base] = draw.shape(whole, C.surface, a, cover) end
     for name, list in pairs(paths) do put(draw.shape(table.concat(list), C[name], a)) end
 
-    -- not where it would leave a crumb: next to the playhead, or at the round ends
-    if at and not drag and math.abs(X(at) - hx) > gap + 6 * S and X(at) > left + 8 * S and X(at) < left + width - 8 * S then
-        put(draw.shape(draw.rect(0, middle - 12 * S, 3 * S, 24 * S, 0), C.surface, a, nil, X(at) - 1.5 * S))
-    end
-    put(draw.shape(draw.rect(hx - thick / 2, middle - tall / 2, thick, tall, thick / 2), C.ink, a))
+    -- Where the pointer is. Drawn later, with the card: then the long bars are only sent when they change themselves.
+    -- Not where it would leave a crumb: next to the playhead, or at the round ends.
+    timeline.mark = at and not drag and math.abs(X(at) - hx) > gap + 6 * S and X(at) > left + 8 * S and X(at) < left + width - 8 * S
+        and draw.shape(draw.rect(0, middle - 12 * S, 3 * S, 24 * S, 0), C.surface, a, nil, X(at) - 1.5 * S)
+    put(draw.shape(draw.rect(0, middle - tall / 2, thick, tall, thick / 2), C.ink, a, nil, hx - thick / 2))
     if jumping and jump.a > 0 then
         -- the sign is drawn, so that it and the digits stand in the middle as one
         local at, size, b = hx - (digits + 11 * S) / 2, 8 * S, a * jump.a
@@ -1656,8 +1656,10 @@ local function frame()
     end
     layout_preview(dt)
     local first_plate = #out + 1
+    if timeline then timeline.mark = nil end
     local first_track = timeline and draw_timeline(dt, now) or #out + 1
     local first_card = #out + 1
+    put(timeline and timeline.mark)
     draw_skip(dt, now)
     draw_preview()
     draw_volume(dt, now)

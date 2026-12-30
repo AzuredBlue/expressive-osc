@@ -214,11 +214,11 @@ local function icon_path(name, at_x, at_y, scale, rotation)
         local start = #out
         for i, p in ipairs(line) do
             local dx, dy = p[1] - 12, p[2] - 12
-            out[start + i] = ("l %d %d"):format(x + dx * cos - dy * sin, y + dx * sin + dy * cos)
+            out[start + i] = ("%d %d"):format(x + dx * cos - dy * sin, y + dx * sin + dy * cos)
         end
         -- Retrace the line so only the stroke shows.
         for i = #line - 1, 1, -1 do out[#out + 1] = out[start + i] end
-        out[start + 1] = "m" .. out[start + 1]:sub(2)
+        out[start + 1], out[start + 2] = "m " .. out[start + 1], "l " .. out[start + 2]
     end
     local path = table.concat(out, " ")
     paths[name] = { x = at_x, y = at_y, scale = scale, rotation = rotation, path = path }
