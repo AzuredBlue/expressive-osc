@@ -599,26 +599,47 @@ local function draw_piece(piece, dt, now)
     if p > 0.3 then segment_hits(piece, list, x, y, w, h) end
 end
 
+-- The same few hundred heights recur along the wave. Keep the original
+-- two decimals, leaving halfway cases to the formatter.
+local coords, count = {}, 0
+local function coord(x)
+    local scaled = x * 100
+    local i = math.floor(scaled + 0.5)
+    if i - scaled == 0.5 or i == 0 then return ("%.2f"):format(x) end
+    local text = coords[i]
+    if not text then
+        if count > 8192 then coords, count = {}, 0 end
+        text = ("%.2f"):format(x)
+        coords[i], count = text, count + 1
+    end
+    return text
+end
+
+local xs, points = {}, {}
+
 -- The played part of a chapter, along the wave.
 local function wavy(x, y, w, h, l, r, f)
     if w < 0.8 then return "" end
     local most = math.min(w, h) / 2
     l, r = clamp(l, 0.01, most), clamp(r, 0.01, most)
-    local xs, last, middle = {}, x + w, y + h / 2
-    for i = 0, 6 do xs[#xs + 1] = x + l * (1 - math.cos(i / 6 * math.pi / 2)) end
+    local n, last, middle = 0, x + w, y + h / 2
+    for i = 0, 6 do n = n + 1 xs[n] = x + l * (1 - math.cos(i / 6 * math.pi / 2)) end
     local at = x + l + 3 * S
-    while at < last - r - 1 do xs[#xs + 1] = at at = at + 3 * S end
-    for i = 6, 0, -1 do xs[#xs + 1] = last - r * (1 - math.cos(i / 6 * math.pi / 2)) end
-    local points, back = {}, {}
-    for i, px in ipairs(xs) do
+    while at < last - r - 1 do n = n + 1 xs[n] = at at = at + 3 * S end
+    for i = 6, 0, -1 do n = n + 1 xs[n] = last - r * (1 - math.cos(i / 6 * math.pi / 2)) end
+    for i = 1, n do
+        local px = xs[i]
         local inset = 0
         if px - x < l then inset = l - math.sqrt(math.max(0, l * l - (l - px + x) ^ 2))
         elseif last - px < r then inset = r - math.sqrt(math.max(0, r * r - (r - last + px) ^ 2)) end
-        points[i] = { px, middle + f(px) - h / 2 + inset }
-        back[i] = { px, middle + f(px) + h / 2 - inset }
+        local cy = middle + f(px)
+        local j, k = i * 2, (2 * n - i + 1) * 2
+        local xtext = coord(px)
+        points[j - 1], points[j] = xtext, coord(cy - h / 2 + inset)
+        points[k - 1], points[k] = xtext, coord(cy + h / 2 - inset)
     end
-    for i = #back, 1, -1 do points[#points + 1] = back[i] end
-    return draw.polygon(points)
+    points[1], points[3] = "m " .. points[1], "l " .. points[3]
+    return table.concat(points, " ", 1, n * 4) .. " "
 end
 
 local function smooth(x) x = clamp(x, 0, 1) return x * x * (3 - 2 * x) end
