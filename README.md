@@ -9,11 +9,14 @@ desktop.
 
 1. Put this folder into `scripts/` of the mpv config folder.
 2. Copy `expressive-osc.conf` to `script-opts/`.
-3. Set this in `mpv.conf`, and remove other controls such as uosc from `scripts/`:
+3. Add this to `mpv.conf`. It hides mpv's own controls and the window's title bar:
 
        osc=no
        border=no
-       video-sync=display-resample
+
+If the controls look choppy while a video plays, also add `video-sync=display-resample`. mpv
+normally redraws them only when the video shows a new picture, about 24 times per second. With
+this setting they move as smoothly as your screen allows.
 
 [thumbfast](https://github.com/po5/thumbfast) adds pictures to the timeline. Without it, the
 timeline shows the time and the chapter.
