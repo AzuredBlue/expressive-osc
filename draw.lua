@@ -208,6 +208,7 @@ local LINE = 1.3 -- height of a line against the size of the letters, before the
 local escaped, widths, count = {}, {}, 0
 
 local function escape(text)
+    text = text:gsub("\1", "") -- ends a text in the list of commands: the title of a file could go on with commands
     -- Asking mpv waits for the player, which takes 10 ms and more while it seeks. Few texts need it.
     if not text:find("^ ") and not text:find("[{\\%c\253-\255]") then return text end
     if not escaped[text] then
