@@ -927,7 +927,7 @@ local function show_picture(time, x, y)
             picture.time = key
             mp.commandv("script-message-to", "thumbfast", "thumb", time, "", "", mp.get_script_name())
         end
-        place_picture()
+        if x then place_picture() end
     elseif picture.time then
         picture.time, picture.at_x = nil, nil
         mp.commandv("script-message-to", "thumbfast", "clear")
@@ -975,7 +975,7 @@ local function take_picture(json)
     to:write(round_corners(data, new.width, new.height, 10 * S / picture.scale))
     to:close()
     picture.file, picture.w, picture.h, picture.id, picture.at_x = file, new.width, new.height, new.overlay_id, nil
-    place_picture()
+    if picture.x then place_picture() end
 end
 
 local function draw_skip(dt, now)
@@ -1219,9 +1219,10 @@ local function draw_preview()
     else
         put(draw.text(card.clock, x + w / 2, base, TEXT * S, C.ink, a))
     end
-    -- mpv cannot fade a picture, so it waits until its card has nearly arrived
-    if card.picture and card.want and p > 0.85 then
-        show_picture(thumb.last, math.floor(x + 4 * S + 0.5), math.floor((card.top and y + 28 * S or y + 4 * S) + 0.5))
+    -- mpv cannot fade a picture, so it waits until its card has nearly arrived. thumbfast looks for it meanwhile.
+    if card.picture and card.want then
+        local left = p > 0.85 and math.floor(x + 4 * S + 0.5)
+        show_picture(thumb.last, left, math.floor((card.top and y + 28 * S or y + 4 * S) + 0.5))
     else show_picture() end
 end
 
