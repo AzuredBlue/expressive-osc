@@ -2,6 +2,7 @@
 local mp = require "mp"
 local theme = ...
 assert(theme.version == 1)
+theme.rest = theme.top
 local ui = assert(loadfile(theme.dir .. "/widgets.lua"))(theme)
 local draw = ui.draw
 local overlay = mp.create_osd_overlay("ass-events")
@@ -12,7 +13,7 @@ local owner = "user-data/expressive-osc/panel"
 local name = mp.get_script_name()
 local appear = ui.spring(0, 330, 27, 0.005)
 local width = ui.spring(0, 330, 27, 0.05)
-local down = ui.spring(0, 260, 24, 0.05) -- moves like the title, which pushes the message out of its corner
+local down = ui.spring(0, 260, 24, 0.05) -- moves like the title, which pushes all out of its corner
 local paint, alarm, ticker, last, period, panel
 local current, swap
 local checked, due, paused = -1, 0
@@ -37,6 +38,9 @@ local function frame()
     if appear.t == 0 and p <= appear.rest then return ui.clear() end
     local w, h = theme.w, theme.h
     if w < 1 or h < 1 then return end
+    down.t = panel and theme.rest or theme.message
+    if down.x == 0 then down:set(down.t) end
+    theme.top = down:step(dt)
     lines, above, draw.font = {}, {}, theme.font
     if not paint(put, theme, w, h, dt, p, math.max(0, math.min(1, p)), put_above) then update(overlay, lines, w, h) end
     if panel then update(top, above, w, h) end
@@ -66,6 +70,7 @@ end
 local function changed(_, info)
     if type(info) ~= "table" or info.version ~= 1 then return ui.clear() end
     theme, ui.menu = info, info.menu
+    theme.rest = info.top
     ui.redraw()
 end
 
@@ -82,6 +87,7 @@ function ui.clear()
     end
     paint, panel, current, swap = nil, nil, nil, nil
     appear:set(0)
+    down:set(0)
 end
 
 local function show(fn)
@@ -116,6 +122,7 @@ end
 
 function ui.close()
     appear.t = 0
+    if panel and panel.areas then mp.set_property_native(owner, false) end
     ui.redraw()
 end
 
@@ -129,7 +136,6 @@ function ui.message(text, detail, seconds)
         ui.clear()
         appear.rest = 0.005
         width:set(0)
-        down:set(0)
         current = next_message
     end
     alarm = mp.add_timeout(seconds or 2, ui.close)
@@ -146,9 +152,7 @@ function ui.message(text, detail, seconds)
         width.t = current == next_message and needed or math.max(needed, (measure(next_message)))
         if width.x == 0 then width:set(width.t) end
         local wide = math.max(needed, width:step(dt))
-        down.t = info.message * S
-        if down.x == 0 then down:set(down.t) end
-        local x, y = (info.left - (1 - p) * 12) * S, down:step(dt)
+        local x, y = (info.beside - (1 - p) * 12) * S, info.top * S
         ui.plate(emit, S, x, y, wide, 40 * S, 20 * S, a, C.surface)
         emit(draw.text(label, x + 16 * S, y + 20 * S, 14 * S, C.ink, ink, { an = 4, weight = 600 }))
         if current.detail then

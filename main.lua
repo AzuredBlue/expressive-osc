@@ -360,7 +360,8 @@ local function menu_reveal()
 end
 
 local panel, publish
-local covered = false -- something is in the top left corner, so messages of scripts go below it
+local covered = false -- something is in the top left corner, so messages and panels of scripts go below it
+local on_panel = false -- the pointer is
 local menu_keys = {}
 local function close_menu()
     if not menu.open then return end
@@ -1550,6 +1551,8 @@ local function reveal(now)
     for _, piece in ipairs(pieces) do
         local distance = near[(piece.zone == "bottom" or piece.timeline) and piece.zone or piece] or math.huge
         local inside = distance < limit * (piece.near and 1.5 or 1)
+        -- the title would push the panel away from under the pointer
+        if on_panel and piece.zone == "top" then inside = piece.near end
         if piece.near then piece.near = inside
         elseif inside then
             piece.since = piece.since or now -- a quick pass does not count
@@ -1738,17 +1741,18 @@ local system = { font = nil, color = nil }
 
 publish = function()
     if not C then return end
-    local top = above()
+    local top = covered and above() or 12
     -- A horizontal volume bar is centred. Narrow windows need the next row.
-    if c.volume == "top" and W < 992 * S then top = above() + 48 end
-    local message = covered and top or 12
+    if c.volume == "top" and W < 992 * S and covered then top = above() + 48 end
+    local message, beside = top, c.volume == "left" and 60 or 12
+    for _, area in ipairs(panel and panel.areas or {}) do beside = math.max(beside, area.x1 / S + 8) end
     if menu.open and not menu.up then
         local _, tall = menu_size()
         message = math.max(top, above() + tall / S + 8)
     end
     mp.set_property_native("user-data/expressive-osc/ui", {
         version = 1, dir = mp.get_script_directory(), font = draw.font, colors = C, scale = S,
-        w = W, h = H, top = top, message = message, menu = panel and menu.open or false, bottom = c.volume == "bottom" and 158 or 104,
+        w = W, h = H, top = top, message = message, beside = beside, menu = panel and menu.open or false, bottom = c.volume == "bottom" and 158 or 104,
         left = c.volume == "left" and 60 or 12, right = c.volume == "right" and 60 or 12,
     })
 end
@@ -1905,6 +1909,11 @@ local function pointer(_, pos)
     if panel and not held then
         local blocked = panel.held
         for _, area in ipairs(panel.areas) do blocked = blocked or in_hit(area, pos) end
+        local on = blocked and pos.hover or panel.held
+        if on ~= on_panel then
+            on_panel = on
+            wake()
+        end
         if blocked and not mouse then return end
         inside = inside and not blocked
     end
@@ -1936,6 +1945,8 @@ mp.observe_property("user-data/expressive-osc/panel", "native", function(_, next
         menu.h:set(0)
     end
     panel = next_panel
+    on_panel = on_panel and panel ~= nil
+    publish()
     pointer(nil, mp.get_property_native("mouse-pos"))
     wake()
 end)
