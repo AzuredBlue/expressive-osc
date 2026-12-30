@@ -1455,7 +1455,7 @@ local function draw_menu(dt)
 
     local x, w, h = menu.x.x, math.max(20 * S, menu.w.x), math.max(0, menu.h.x)
     local y = menu.up and H - below() * S - h or above() * S
-    local inside = ui.surface(put, C, S, x, y, w, h, tall)
+    local inside = ui.surface(put, C, S, x, y, w, h, tall, wide, 327 * S) -- eight rows
 
     -- the contents stand still while the plate grows around them
     local left = x + (w - wide) / 2
@@ -1477,8 +1477,9 @@ local function draw_menu(dt)
     local list_top = top + 44 * S
     -- rows that scroll keep to the round corners at the bottom
     local list_end = math.max(list_top, math.min(y + h, top + tall) - 6 * S)
-    local rows = "\\clip(5," .. draw.standing(cx0, math.min(math.max(y + 6 * S, list_top), list_end), math.max(1, cx1 - cx0),
-        math.max(1, list_end - math.max(y + 6 * S, list_top)), 14 * S, 0) .. ")"
+    local rows = ("\\clip(%d,%d,%d,%d)"):format(cx0, math.max(y + 6 * S, list_top), math.ceil(math.max(cx0, cx1)), math.ceil(list_end))
+    local corner = list_end - 14 * S
+    local last_rows = rows .. "\\clip(5," .. draw.standing(cx0, list_end - 60 * S, math.max(1, cx1 - cx0), 60 * S, 14 * S, 0) .. ")"
     if menu.open then add_hit(x, y, x + w, y + h, { id = "menu", menu = true }) end
     if #menu.rows == 0 then
         local none = menu.query == "" and "Nothing here" or "Nothing matches"
@@ -1490,6 +1491,7 @@ local function draw_menu(dt)
         local active = i == menu.at
         local first, last = i == 1, i == #menu.rows
         local visible = ry + 32 * S > list_top and ry < list_end
+        local rows = ry + 32 * S > corner and last_rows or rows
         local rx, rw = left + 6 * S, wide - 12 * S
         ui.row(visible and put, C, S, row, active, false, first, last, rx, ry, rw, inside, rows, dt)
         if visible then

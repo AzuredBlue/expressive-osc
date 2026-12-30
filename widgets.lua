@@ -128,10 +128,28 @@ function ui.plate(put, S, x, y, w, h, l, a, fill, r)
     put(draw.shape(path, fill, a))
 end
 
--- The menu becomes solid before its contents appear.
-function ui.surface(put, C, S, x, y, w, h, tall)
-    local a = clamp(h / (50 * S), 0, 1)
-    ui.plate(put, S, x, y, w, h, 20 * S, a, C.surface)
+-- A plate on its way to another size. That would be a new shape for every picture, and mpv keeps them all. So it is one of
+-- wide and tall four times, each with one corner in its place, and cut in the middle at whole pixels.
+local function growing(put, S, x, y, w, h, wide, tall, r, a, fill)
+    local path = draw.rect(0, 0, wide, tall, r)
+    local mx, my = math.floor(x + w / 2), math.floor(y + h / 2)
+    for pass = 1, 2 do
+        for i = 0, 3 do
+            local right, low = i % 2 == 1, i > 1
+            local px, py = right and x + w - wide or x, low and y + h - tall or y
+            local cut = ("\\clip(%d,%d,%d,%d)"):format(right and mx or -999, low and my or -999, right and 99999 or mx, low and 99999 or my)
+            -- the blur hides half a pixel
+            if pass == 1 then put(draw.shape(path, { 0, 0, 0 }, a * 0.34, ("\\blur%.1f"):format(5 * S) .. cut, math.floor(px + 0.5), math.floor(py + 0.5)))
+            else put(draw.shape(path, fill, a, cut, px, py)) end
+        end
+    end
+end
+
+-- The menu becomes solid before its contents appear. `tall` and `wide` are how large it gets, `most` how large it ever is.
+function ui.surface(put, C, S, x, y, w, h, tall, wide, most)
+    local a, r = clamp(h / (50 * S), 0, 1), 20 * S
+    if wide and (w ~= wide or h ~= tall) and w >= 2 * r and h >= 2 * r then growing(put, S, x, y, w, h, wide, most or tall, r, a, C.surface)
+    else ui.plate(put, S, x, y, w, h, r, a, C.surface) end
     return clamp(h / tall * 1.6 - 0.6, 0, 1) * a
 end
 
@@ -144,8 +162,8 @@ function ui.row(put, C, S, row, active, pressed, first, last, rx, ry, rw, inside
     local round = row.round:step(dt)
     if not put then return end -- just outside a scrolling menu the next rows only get ready
     -- the group is rounder at its ends
-    put(draw.shape(draw.rect(rx, ry, rw, 32 * S, (first or last) and 14 * S or round * S), fill, inside, rows))
-    if first ~= last then put(draw.shape(draw.rect(rx, first and ry + 16 * S or ry, rw, 16 * S, round * S), fill, inside, rows)) end
+    put(draw.shape(draw.rect(0, 0, rw, 32 * S, (first or last) and 14 * S or round * S), fill, inside, rows, rx, ry))
+    if first ~= last then put(draw.shape(draw.rect(0, 0, rw, 16 * S, round * S), fill, inside, rows, rx, first and ry + 16 * S or ry)) end
 end
 
 -- The track starts at x, y in a strip 40 high (or wide, for a vertical slider).

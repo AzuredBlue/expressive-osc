@@ -131,7 +131,7 @@ end
 function ui.grow(put, C, S, x, y, w, h, p, anchor)
     local wide = 40 * S + (w - 40 * S) * p
     local top = y + (anchor or 0) * (1 - p)
-    local a = ui.surface(put, C, S, x, top, wide, h * p, h)
+    local a = ui.surface(put, C, S, x, top, wide, h * p, h, w)
     if p >= 1 or a == 0 then return a, "" end
     return a, ("{\\clip(%.1f,%.1f,%.1f,%.1f)}"):format(x + 6 * S, top + 6 * S, x + wide - 6 * S, top + h * p - 6 * S)
 end
