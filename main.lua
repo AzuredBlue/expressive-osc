@@ -1266,6 +1266,11 @@ mp.observe_property("mouse-pos", "native", function(_, pos)
     else
         mouse = nil
     end
+    -- Crossing the video cannot reveal anything this far from either edge.
+    if mouse and #hits == 0 and not ticker:is_enabled() then
+        local near = c.near * HIDPI
+        if mouse.y > above() * S + near and mouse.y < H - (below() + 40) * S - near then return end
+    end
     wake()
 end)
 
