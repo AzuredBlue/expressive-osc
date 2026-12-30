@@ -364,7 +364,7 @@ local menu_keys = {}
 local function close_menu()
     if not menu.open then return end
     menu.open = false
-    if not menu.up then publish() end
+    if not menu.up or panel then publish() end
     for name in pairs(menu_keys) do mp.remove_key_binding(name) end
     menu_keys = {}
     wake()
@@ -376,7 +376,6 @@ local function choose(row)
 end
 
 local function open_menu(name, seg)
-    if panel then return end
     if menu.open and menu.name == name then return close_menu() end
     local data = items.menus[name]()
     if not seg then -- from another menu: where that one was
@@ -385,6 +384,7 @@ local function open_menu(name, seg)
             for _, other in ipairs(visible(piece)) do if other.name == name or other.item.menu == name then seg = other end end
         end
     end
+    if panel and seg and seg.height == 28 then return end
     close_menu()
     local x = seg and seg.x0 or W / 2
     if menu.h.x < 4 then
@@ -400,7 +400,7 @@ local function open_menu(name, seg)
     menu.scroll:set(0)
     menu_reveal()
     menu.scroll:set(menu.scroll.t)
-    if not menu.up then publish() end
+    if not menu.up or panel then publish() end
 
     local function key(keys, id, act, options)
         id = "expressive-" .. id
@@ -506,7 +506,7 @@ end
 mp.set_key_bindings({ { "mbtn_left", on_up, on_down }, { "mbtn_left_dbl", "ignore" } }, "expressive-click", "force")
 
 local function bind()
-    local wanted = menu.open or drag or pressed ~= nil or hover ~= nil
+    local wanted = menu.open and (not panel or mouse ~= nil) or drag or pressed ~= nil or hover ~= nil
     if wanted ~= buttons_bound then
         buttons_bound = wanted
         if wanted then
@@ -664,13 +664,7 @@ local function draw_segments(list, x, y, dt, a, now)
                 seg.face = face
             end
             seg.now = text
-            if seg.swap then -- the old text goes, then the new one comes
-                local t = now - seg.swap
-                ui.moving = true
-                if t < 0.06 then text, shown = seg.before, a * (1 - t / 0.06)
-                elseif t < 0.15 then shown = a * (t - 0.06) / 0.09
-                else seg.swap = nil end
-            end
+            if seg.swap then text, shown, seg.swap = ui.swap(now, seg.swap, seg.before, text, a) end
             put(draw.text(text, cx, cy, TEXT * S, ink, shown))
         end
         x = x + sw
@@ -1272,6 +1266,16 @@ local function layout_preview(dt)
     local _, line_y, _, line_h = place(timeline)
     line_y = line_y + (1 - clamp(timeline.p.x, 0, 1)) * (timeline.zone == "top" and -12 or 12) * S
     card.top = timeline.zone == "top"
+    -- Thumbnails draw above every ASS overlay, even the panel.
+    if panel and card.picture then
+        for _, area in ipairs(panel.areas) do
+            local edge = card.top and area.y0 or H - area.y1
+            if edge < info.height + ((card.top and above() or below()) + 40) * S
+                and card.x < area.x1 + 8 * S and card.x + card.w > area.x0 - 8 * S then
+                card.x = math.floor(clamp(area.x1 + 8 * S, 12 * S, W - 12 * S - card.w))
+            end
+        end
+    end
     if card.top then
         card.up, card.joined = 0, true
         card.y, card.h = line_y + line_h, math.floor(card.full * p + 0.5)
@@ -1346,6 +1350,7 @@ end
 
 local function draw_tip(dt, now)
     local seg = hover and hover.seg
+    if panel and seg and seg.height == 28 and seg.item.menu then seg = nil end
     if seg ~= tip.seg_now then tip.seg_now, tip.since = seg, now end
     local ready = seg and not menu.open and seg.item.tip and now - tip.since > 0.45
     if seg and not ready and seg.item.tip then ui.moving = true end
@@ -1393,9 +1398,7 @@ local function draw_menu(dt)
 
     local x, w, h = menu.x.x, math.max(20 * S, menu.w.x), math.max(0, menu.h.x)
     local y = menu.up and H - below() * S - h or above() * S
-    local a = clamp(menu.h.x / (50 * S), 0, 1)
-    local inside = clamp(menu.h.x / tall * 1.6 - 0.6, 0, 1) * a
-    plate(x, y, w, h, 20 * S, a)
+    local inside = ui.surface(put, C, S, x, y, w, h, tall)
 
     -- the contents stand still while the plate grows around them
     local left = x + (w - wide) / 2
@@ -1560,7 +1563,7 @@ end
 -- What the buttons drew last. While only the pointer moves along the timeline they stay the same.
 local kept = { at = 0 }
 
-local period, due, spent = 1 / 60, 0, 0
+local period, due = 1 / 60, 0
 local function frame()
     local now = mp.get_time()
     local dt = clamp(now - last, 0.001, 0.034)
@@ -1636,15 +1639,7 @@ local function frame()
     flush()
     ticker:kill()
     local sent = mp.get_time()
-    if state.pause then
-        -- A paused mpv draws once per refresh at most, and who asks a moment too early waits for
-        -- another whole one: 90 pictures per second instead of 180. So a little slower than the screen.
-        spent = math.min(sent - now, spent * 1.05 + 0.00001)
-        due = sent - spent + period + 0.0002
-    else
-        -- from when this frame was due, or every frame would come a little later than the screen
-        due = math.max(due + period, now)
-    end
+    due = ui.next_frame(state.pause, period, due, now, sent)
     if not ui.moving and not drag and now > stay then return end
     ticker.timeout = math.max(0, due - sent)
     ticker:resume()
@@ -1728,7 +1723,7 @@ local system = { font = nil, color = nil }
 
 publish = function()
     if not C then return end
-    local top = timeline and timeline.zone == "top" and 94 or 48
+    local top = above()
     -- A horizontal volume bar is centred. Narrow windows need the next row.
     if c.volume == "top" and W < 992 * S then top = above() + 48 end
     local message = top
@@ -1738,7 +1733,7 @@ publish = function()
     end
     mp.set_property_native("user-data/expressive-osc/ui", {
         version = 1, dir = mp.get_script_directory(), font = draw.font, colors = C, scale = S,
-        w = W, h = H, top = top, message = message, bottom = c.volume == "bottom" and 158 or 104,
+        w = W, h = H, top = top, message = message, menu = panel and menu.open or false, bottom = c.volume == "bottom" and 158 or 104,
         left = c.volume == "left" and 60 or 12, right = c.volume == "right" and 60 or 12,
     })
 end
@@ -1788,6 +1783,11 @@ local function read_config()
 end
 
 local function check_files()
+    -- A failed script can leave its last mouse capture behind.
+    if panel then
+        local _, gone = mp.command_native({ "script-message-to", panel.name, "expressive-ping" })
+        if gone then mp.set_property_native("user-data/expressive-osc/panel", false) end
+    end
     local info = utils.file_info(conf)
     local now = info and info.mtime .. ":" .. info.size or "none"
     if now ~= conf_stamp then
@@ -1885,8 +1885,14 @@ end)
 
 local pointed = 0 -- when the pointer moved last
 local function pointer(_, pos)
-    if panel or not pos then return end
+    if not pos then return end
     local inside = pos.hover or drag or volume.drag
+    if panel and not held then
+        local blocked = panel.held
+        for _, area in ipairs(panel.areas) do blocked = blocked or in_hit(area, pos) end
+        if blocked and not mouse then return end
+        inside = inside and not blocked
+    end
     -- mpv says 0, 0 before the pointer has ever been in the window
     if inside and (mouse or pos.x ~= 0 or pos.y ~= 0) then
         local moved = not mouse or mouse.x ~= pos.x or mouse.y ~= pos.y
@@ -1907,19 +1913,15 @@ local function pointer(_, pos)
 end
 mp.observe_property("mouse-pos", "native", pointer)
 
--- A script panel owns the pointer and keyboard until it closes.
-mp.observe_property("user-data/expressive-osc/panel", "native", function(_, owner)
-    if not owner and not panel then return end
-    panel = owner
-    if panel then
+mp.observe_property("user-data/expressive-osc/panel", "native", function(_, next_panel)
+    if type(next_panel) ~= "table" or not next_panel.areas then next_panel = nil end
+    if not next_panel and not panel then return end
+    if next_panel and (not panel or next_panel.held) then
         close_menu()
         menu.h:set(0)
-        if drag then stop_drag() end
-        held, pressed, drag, volume.drag, hover, mouse = false, nil, false, nil, nil, nil
-        bind()
-    else
-        pointer(nil, mp.get_property_native("mouse-pos"))
     end
+    panel = next_panel
+    pointer(nil, mp.get_property_native("mouse-pos"))
     wake()
 end)
 

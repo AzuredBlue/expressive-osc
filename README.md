@@ -49,8 +49,10 @@ once and reuse it. `ui.message("Playing", "2/5", 2)` replaces the previous messa
 
 For a panel, pass `ui.panel(function(put, theme, w, h, dt, progress, opacity) ... end)`.
 Use `theme.colors`, `theme.scale`, `put(ui.draw.text(...))` and the helpers in `widgets.lua`.
-Handle input in your script and call `ui.redraw()` on changes. Springs and theme updates
-redraw automatically. `ui.close()` returns pointer and menu input to the controls.
+Handle input in your script. Match your mouse sections with `ui.capture(false, { { x0=10, y0=60, x1=320, y1=400 } })`
+in screen pixels. Call `ui.capture(true)` on press and `ui.capture(false)` on release.
+Leave keys to an open `ui.menu`. Call `ui.redraw()` on changes and `ui.close()` to dismiss.
+Springs and theme changes redraw automatically.
 
 ## Files
 

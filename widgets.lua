@@ -21,6 +21,28 @@ function ui.period(measured)
     return 1 / clamp(fps, 24, 240), measured
 end
 
+local spent = 0
+function ui.next_frame(paused, period, due, now, sent)
+    if paused then
+        -- A paused mpv draws once per refresh at most, and who asks a moment too early waits for
+        -- another whole one: 90 pictures per second instead of 180. So a little slower than the screen.
+        spent = math.min(sent - now, spent * 1.05 + 0.00001)
+        return sent - spent + period + 0.0002
+    else
+        -- from when this frame was due, or every frame would come a little later than the screen
+        return math.max(due + period, now)
+    end
+end
+
+-- The old text goes, then the new one comes.
+function ui.swap(now, start, before, after, a)
+    local t = now - start
+    if t >= 0.15 then return after, a, nil end
+    ui.moving = true
+    if t < 0.06 then return before, a * (1 - t / 0.06), start end
+    return after, a * (t - 0.06) / 0.09, start
+end
+
 local Spring = {}
 Spring.__index = Spring
 -- The defaults overshoot by 8%, like the title bar buttons of KDE Expressive.
@@ -46,6 +68,13 @@ function ui.plate(put, S, x, y, w, h, l, a, fill, r)
     local path = draw.rect(x, y, w, h, l, r)
     put(draw.shadow(path, a, 5 * S, nil, draw.hole(x, y, w, h, math.min(math.max(l, r or l), w / 2, h / 2))))
     put(draw.shape(path, fill, a))
+end
+
+-- The menu becomes solid before its contents appear.
+function ui.surface(put, C, S, x, y, w, h, tall)
+    local a = clamp(h / (50 * S), 0, 1)
+    ui.plate(put, S, x, y, w, h, 20 * S, a, C.surface)
+    return clamp(h / tall * 1.6 - 0.6, 0, 1) * a
 end
 
 function ui.row(put, C, S, row, active, pressed, first, last, rx, ry, rw, inside, rows, dt)

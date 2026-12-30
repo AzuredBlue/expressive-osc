@@ -123,6 +123,11 @@ end
 -- Icons: outlines on a 24 grid, in the path language of SVG -------------------
 
 draw.icons = {
+    left = "M14.5 7L9.5 12L14.5 17",
+    right = "M9.5 7L14.5 12L9.5 17",
+    minus = "M6 12H18",
+    plus = "M6 12H18M12 6V18",
+    arrow = "M4 12H20M14 6L20 12L14 18",
     previous = "M17.5 7V17L10 12ZM6.5 7V17",
     next = "M6.5 7V17L14 12ZM17.5 7V17",
     playlist = "M5 7H17M5 12H12M5 17H12M15.5 12V18L20 15Z",
