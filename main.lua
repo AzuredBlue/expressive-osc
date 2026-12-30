@@ -970,18 +970,17 @@ local function draw_pulse(dt, now)
     for _, s in ipairs({ pulse.m, pulse.z, pulse.q, pulse.turn, pulse.a }) do s:step(dt) end
     local a, m, q = clamp(pulse.a.x, 0, 1), clamp(pulse.m.x, -0.08, 1.08), pulse.q.x
     local sx, sy, cx, cy = pulse.z.x * S * (1 + q), pulse.z.x * S * (1 - 0.8 * q), W / 2, H / 2
-    local function outline(more)
-        local points = {}
-        for i = 1, 108 do
-            local angle = i / 108 * 2 * math.pi
-            local cos, sin = math.cos(angle), math.sin(angle)
-            local r = more + lerp(46 * (1 + 0.07 * math.cos(9 * (angle - pulse.turn.x))), 40 / (cos ^ 4 + sin ^ 4) ^ 0.25, m)
-            points[i] = { cx + r * cos * sx, cy + r * sin * sy }
-        end
-        return draw.polygon(points)
+    local outer, inner = {}, {}
+    for i = 1, 108 do
+        local angle = i / 108 * 2 * math.pi
+        local cos, sin = math.cos(angle), math.sin(angle)
+        local r = lerp(46 * (1 + 0.07 * math.cos(9 * (angle - pulse.turn.x))), 40 / (cos ^ 4 + sin ^ 4) ^ 0.25, m)
+        local cmd = i == 1 and "m " or i == 2 and "l " or ""
+        outer[i] = ("%s%.2f %.2f"):format(cmd, cx + (r + 5) * cos * sx, cy + (r + 5) * sin * sy)
+        inner[i] = ("%s%.2f %.2f"):format(cmd, cx + r * cos * sx, cy + r * sin * sy)
     end
-    put(draw.shape(outline(5), C.surface, a))
-    put(draw.shape(outline(0), C.primary, a))
+    put(draw.shape(table.concat(outer, " "), C.surface, a))
+    put(draw.shape(table.concat(inner, " "), C.primary, a))
     local path = {}
     m = math.max(0, m) -- the triangle would cross itself
     for i, bar in ipairs(BARS) do
