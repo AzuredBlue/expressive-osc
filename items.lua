@@ -178,9 +178,26 @@ items.menus.menu = function()
     return { name = "menu", list = list }
 end
 
+-- Whether there is an episode in that direction.
+local function no_more(step) return function()
+    local at, all = position()
+    return (at + step < 1 or at + step > all) and not (uses_playlist() and (state["loop-playlist"] or "no") ~= "no")
+end end
+
 -- Items ----------------------------------------------------------------------
 
 local function toggle(property) return function() run("cycle", property) end end
+
+local function length(full)
+    local item = { quiet = true, when = function() return state.duration end }
+    item.act = function() full = not full end
+    item.face = function() return full end
+    item.text = function()
+        if full then return items.time(state.duration) end
+        return "−" .. items.time((state.duration - (state.time or 0)) / (state.speed or 1))
+    end
+    return item
+end
 
 function items.setup(shared, open)
     state, open_menu = shared, open
@@ -193,18 +210,17 @@ function items.setup(shared, open)
                 return all > 1 and at .. "/" .. all or ""
             end },
         elapsed = { info = true, text = function() return items.time(state.time or 0) end },
-        remaining = { info = true, dim = true, when = function() return state.duration end,
-            text = function() return "−" .. items.time((state.duration - (state.time or 0)) / (state.speed or 1)) end },
-        duration = { info = true, dim = true, when = function() return state.duration end,
-            text = function() return items.time(state.duration) end },
+        -- A click swaps what is left for the full length, and back.
+        remaining = length(false),
+        duration = length(true),
         chapter = { menu = true, tip = "Chapters", when = function() return #(state["chapter-list"] or {}) > 0 end,
             text = function() return items.chapter_name(state.time or 0) end },
-        previous = { icon = "previous", tip = "Previous", act = function() items.go(-1) end },
+        previous = { icon = "previous", tip = "Previous", off = no_more(-1), act = function() items.go(-1) end },
         playlist = { icon = "playlist", menu = true, tip = "Episodes", text = function()
             local at, all = position()
             return all > 1 and at .. "/" .. all or ""
         end },
-        next = { icon = "next", tip = "Next", act = function() items.go(1) end },
+        next = { icon = "next", tip = "Next", off = no_more(1), act = function() items.go(1) end },
         subtitles = { icon = "subtitles", menu = true, tip = "Subtitles" },
         audio = { icon = "audio", menu = true, tip = "Audio", when = function() return count("audio") > 1 end },
         video = { icon = "video", menu = true, tip = "Video track", when = function() return count("video") > 1 end },

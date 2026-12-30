@@ -33,6 +33,11 @@ function draw.rect(x, y, w, h, l, r)
     return path
 end
 
+-- The same, standing up: the corners at the bottom and the top have their own radius.
+function draw.standing(x, y, w, h, bottom, top)
+    return (draw.rect(y, x, h, w, top, bottom):gsub("(-?[%d.]+) (-?[%d.]+)", "%2 %1"))
+end
+
 -- A piece of the top edge: it flows into the edge of the window through inverted corners.
 -- left and right say whether the piece touches that side of the window.
 function draw.edge(x0, x1, y, r, f, left, right, width)
@@ -94,6 +99,8 @@ draw.icons = {
     maximize = "M7 9A2 2 0 0 1 9 7H15A2 2 0 0 1 17 9V15A2 2 0 0 1 15 17H9A2 2 0 0 1 7 15Z",
     restore = "M7 11.5A1.5 1.5 0 0 1 8.5 10H12.5A1.5 1.5 0 0 1 14 11.5V15.5A1.5 1.5 0 0 1 12.5 17H8.5A1.5 1.5 0 0 1 7 15.5ZM10.5 7H15A2 2 0 0 1 17 9V13.5",
     close = "M8 8L16 16M16 8L8 16",
+    volume = "M4.5 10H7L11 6.5V17.5L7 14H4.5ZM14 9.6A3.4 3.4 0 0 1 14 14.4M16.4 7.2A6.8 6.8 0 0 1 16.4 16.8",
+    muted = "M4.5 10H7L11 6.5V17.5L7 14H4.5ZM14.5 9.8L18.9 14.2M18.9 9.8L14.5 14.2",
     search = "M10.5 5.5A5 5 0 0 1 10.5 15.5A5 5 0 0 1 10.5 5.5ZM14.5 14.5L18.5 18.5",
     check = "M6.5 12.5L10.5 16.5L17.5 8.5",
     -- for buttons of your own

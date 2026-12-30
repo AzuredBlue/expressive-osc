@@ -8,6 +8,7 @@ desktop. Connected button groups, springs, and nothing on screen until the point
 - **Chapters are parts of the timeline**, openings and endings in a lighter tone, with a
   button to skip them.
 - **Menus** for episodes, subtitles, audio and quality. Type to search.
+- **Volume bar and seek hint** that show briefly when you use the keys or the wheel.
 - **One line per place** in the config, and it applies when you save.
 
 ## Install
