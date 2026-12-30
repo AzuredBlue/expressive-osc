@@ -1610,7 +1610,9 @@ ticker:kill()
 -- display-fps is the slowest screen that the window touches, and can be the wrong one of two.
 -- What mpv measures while it plays is right then.
 local measured
+local checked = -1
 local function find_period()
+    checked = mp.get_time()
     local fps = mp.get_property_number("display-fps", 60)
     measured = mp.get_property_number("estimated-display-fps") or measured -- none while paused
     if measured and measured > fps * 1.1 then fps = measured end
@@ -1619,10 +1621,10 @@ end
 
 wake = function(seconds, pointer)
     if not pointer then kept.at = 0 end
-    stay = math.max(stay, mp.get_time() + (seconds or 0.02))
+    stay = math.max(stay, mp.get_time() + (seconds or 0))
     if not ticker:is_enabled() then
         last = math.max(last, mp.get_time() - 0.008)
-        find_period()
+        if mp.get_time() > checked + 1 then find_period() end
         ticker.timeout = math.max(0, due - mp.get_time())
         ticker:resume()
     end
@@ -1819,6 +1821,7 @@ mp.register_event("shutdown", function()
     if picture.file then os.remove(picture.file) end
 end)
 
+local pointed = 0 -- when the pointer moved last
 mp.observe_property("mouse-pos", "native", function(_, pos)
     if not pos then return end
     local inside = pos.hover or drag or volume.drag
@@ -1835,7 +1838,10 @@ mp.observe_property("mouse-pos", "native", function(_, pos)
         local near = c.near * HIDPI
         if mouse.y > above() * S + near and mouse.y < H - (below() + 40) * S - near then return end
     end
-    wake(nil, true)
+    -- One that glides keeps the pictures coming: a new start is always a little late, and costs a paused mpv every other one.
+    local now = mp.get_time()
+    wake(now - pointed < 0.02 and 0.02 or nil, true)
+    pointed = now
 end)
 
 mp.register_script_message("thumbfast-info", function(json)
