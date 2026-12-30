@@ -99,8 +99,8 @@ local function track_menu(kind, property, name)
                 any = any or list[#list].chosen
             end
         end
-        if kind ~= "video" then
-            list[#list + 1] = { text = "Off", chosen = not any, act = function() mp.set_property(property, "no") end }
+        if kind ~= "video" then -- the first of the subtitles, of which there can be dozens
+            table.insert(list, kind == "sub" and 1 or #list + 1, { text = "Off", chosen = not any, act = function() mp.set_property(property, "no") end })
         end
         return { name = name, list = list }
     end
