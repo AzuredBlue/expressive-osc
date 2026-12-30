@@ -1,0 +1,232 @@
+-- Shapes, icons and text as ASS events.
+
+local mp = require "mp"
+local color = require "color"
+
+local draw = {}
+local K = 1 - 0.5522848 -- from the corner to the control point of a quarter circle
+
+local function clamp(x, a, b) return math.max(a, math.min(b, x)) end
+
+local function alpha(a) return ("&H%02X&"):format(math.floor((1 - clamp(a, 0, 1)) * 255 + 0.5)) end
+
+-- A rectangle whose left and right corners have their own radius.
+function draw.rect(x, y, w, h, l, r)
+    if w < 0.5 or h < 0.5 then return "" end
+    r = r or l
+    local most = math.min(w, h) / 2
+    l, r = clamp(l, 0, most), clamp(r, 0, most)
+    local x2, y2, a, b = x + w, y + h, l * K, r * K
+    return ("m %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f "
+        .. "l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f "):format(
+        x + l, y, x2 - r, y, x2 - b, y, x2, y + b, x2, y + r,
+        x2, y2 - r, x2, y2 - b, x2 - b, y2, x2 - r, y2,
+        x + l, y2, x + a, y2, x, y2 - a, x, y2 - l,
+        x, y + l, x, y + a, x + a, y, x + l, y)
+end
+
+-- A piece of the top edge: it flows into the edge of the window through inverted corners.
+-- left and right say whether the piece touches that side of the window.
+function draw.edge(x0, x1, y, r, f, left, right, width)
+    local up, k = -200, K
+    local p = { ("m %.2f %.2f"):format(left and -200 or x0 - f, up) }
+    local function add(...) p[#p + 1] = (...) end
+    if right then
+        add(("l %.2f %.2f l %.2f %.2f"):format(width + 200, up, width + 200, y + f))
+        add(("l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f"):format(width, y + f, width, y + f * k, width - f * k, y, width - f, y))
+    else
+        local top = y - draw.edge_height
+        add(("l %.2f %.2f l %.2f %.2f"):format(x1 + f, up, x1 + f, top))
+        add(("b %.2f %.2f %.2f %.2f %.2f %.2f"):format(x1 + f * k, top, x1, top + f * k, x1, top + f))
+        add(("l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f"):format(x1, y - r, x1, y - r * k, x1 - r * k, y, x1 - r, y))
+    end
+    if left then
+        add(("l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f"):format(f, y, f * k, y, 0, y + f * k, 0, y + f))
+        add(("l %.2f %.2f"):format(-200, y + f))
+    else
+        local top = y - draw.edge_height
+        add(("l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f"):format(x0 + r, y, x0 + r * k, y, x0, y - r * k, x0, y - r))
+        add(("l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f"):format(x0, top + f, x0, top + f * k, x0 - f * k, top, x0 - f, top))
+    end
+    return table.concat(p, " ")
+end
+draw.edge_height = 40
+
+function draw.polygon(points)
+    local out = {}
+    for i, p in ipairs(points) do out[i] = ("%s%.2f %.2f"):format(i == 1 and "m " or i == 2 and "l " or "", p[1], p[2]) end
+    return table.concat(out, " ") .. " "
+end
+
+function draw.shape(path, fill, a, extra)
+    if path == "" or a <= 0.004 then return nil end
+    return ("{\\an7\\pos(0,0)\\bord0\\shad0\\1c%s\\1a%s%s\\p1}%s"):format(color.ass(fill), alpha(a), extra or "", path)
+end
+
+function draw.shadow(path, a, blur)
+    return draw.shape(path, { 0, 0, 0 }, a * 0.34, ("\\pos(0,%.1f)\\blur%.1f"):format(blur * 0.5, blur))
+end
+
+-- Icons: outlines on a 24 grid, in the path language of SVG -------------------
+
+draw.icons = {
+    previous = "M17.5 7V17L10 12ZM6.5 7V17",
+    next = "M6.5 7V17L14 12ZM17.5 7V17",
+    playlist = "M5 7H17M5 12H12M5 17H12M15.5 12V18L20 15Z",
+    subtitles = "M6.5 6H17.5A2.5 2.5 0 0 1 20 8.5V15.5A2.5 2.5 0 0 1 17.5 18H6.5A2.5 2.5 0 0 1 4 15.5V8.5A2.5 2.5 0 0 1 6.5 6ZM7.5 14.2H12.5M15.5 14.2H16.5M7.5 10.7H8.5M11.5 10.7H16.5",
+    audio = "M5 10.5V13.5M8.5 8V16M12 5.5V18.5M15.5 8.5V15.5M19 10.5V13.5",
+    video = "M6.5 6H17.5A2.5 2.5 0 0 1 20 8.5V15.5A2.5 2.5 0 0 1 17.5 18H6.5A2.5 2.5 0 0 1 4 15.5V8.5A2.5 2.5 0 0 1 6.5 6ZM8.5 6V18M15.5 6V18M4 12H8.5M15.5 12H20",
+    fullscreen = "M5.5 9.5V7A1.5 1.5 0 0 1 7 5.5H9.5M14.5 5.5H17A1.5 1.5 0 0 1 18.5 7V9.5M18.5 14.5V17A1.5 1.5 0 0 1 17 18.5H14.5M9.5 18.5H7A1.5 1.5 0 0 1 5.5 17V14.5",
+    window = "M9.5 5.5V8A1.5 1.5 0 0 1 8 9.5H5.5M18.5 9.5H16A1.5 1.5 0 0 1 14.5 8V5.5M14.5 18.5V16A1.5 1.5 0 0 1 16 14.5H18.5M5.5 14.5H8A1.5 1.5 0 0 1 9.5 16V18.5",
+    menu = "M5 7H19M5 12H19M5 17H19",
+    shuffle = "M5 8H8L13 16H19M5 16H8L9.6 13.4M11.4 10.6L13 8H19M17 6L19 8L17 10M17 14L19 16L17 18",
+    ["loop-file"] = "M7 7H16A3 3 0 0 1 19 10V11M17 17H8A3 3 0 0 1 5 14V13M9 4.5L6.5 7L9 9.5M15 14.5L17.5 17L15 19.5",
+    ["loop-playlist"] = "M7 6H16A3 3 0 0 1 19 9V11M17 18H8A3 3 0 0 1 5 15V13M9 3.5L6.5 6L9 8.5M15 15.5L17.5 18L15 20.5M9.5 12H14.5",
+    minimize = "M7 12H17",
+    maximize = "M7 9A2 2 0 0 1 9 7H15A2 2 0 0 1 17 9V15A2 2 0 0 1 15 17H9A2 2 0 0 1 7 15Z",
+    restore = "M7 11.5A1.5 1.5 0 0 1 8.5 10H12.5A1.5 1.5 0 0 1 14 11.5V15.5A1.5 1.5 0 0 1 12.5 17H8.5A1.5 1.5 0 0 1 7 15.5ZM10.5 7H15A2 2 0 0 1 17 9V13.5",
+    close = "M8 8L16 16M16 8L8 16",
+    search = "M10.5 5.5A5 5 0 0 1 10.5 15.5A5 5 0 0 1 10.5 5.5ZM14.5 14.5L18.5 18.5",
+    check = "M6.5 12.5L10.5 16.5L17.5 8.5",
+    -- for buttons of your own
+    camera = "M5 9A2 2 0 0 1 7 7H8.5L10 5H14L15.5 7H17A2 2 0 0 1 19 9V16A2 2 0 0 1 17 18H7A2 2 0 0 1 5 16ZM12 9.5A3 3 0 0 1 12 15.5A3 3 0 0 1 12 9.5Z",
+    star = "M12 5L14 10L19 10.3L15.2 13.5L16.5 18.5L12 15.7L7.5 18.5L8.8 13.5L5 10.3L10 10Z",
+    heart = "M12 18.5L5.8 12A3.8 3.8 0 0 1 12 7.8A3.8 3.8 0 0 1 18.2 12Z",
+    folder = "M4 8A2 2 0 0 1 6 6H9.5L11.5 8.5H18A2 2 0 0 1 20 10.5V16A2 2 0 0 1 18 18H6A2 2 0 0 1 4 16Z",
+    scissors = "M7 5A2.5 2.5 0 0 1 7 10A2.5 2.5 0 0 1 7 5ZM7 14A2.5 2.5 0 0 1 7 19A2.5 2.5 0 0 1 7 14ZM9 9L19 18M9 15L19 6",
+    speed = "M5.5 17A8 8 0 1 1 18.5 17M12 13L15.5 9",
+}
+
+local function arc(out, x0, y0, r, large, sweep, x, y)
+    local dx, dy = (x0 - x) / 2, (y0 - y) / 2
+    local d2 = dx * dx + dy * dy
+    r = math.max(r, math.sqrt(d2))
+    local m = math.sqrt(math.max(0, (r * r - d2) / d2)) * (large == sweep and -1 or 1)
+    local cx, cy = m * dy + (x0 + x) / 2, -m * dx + (y0 + y) / 2
+    local from, to = math.atan2(y0 - cy, x0 - cx), math.atan2(y - cy, x - cx)
+    if sweep and to < from then to = to + 2 * math.pi elseif not sweep and to > from then to = to - 2 * math.pi end
+    local steps = math.max(2, math.ceil(math.abs(to - from) / 0.26))
+    for i = 1, steps do
+        local at = from + (to - from) * i / steps
+        out[#out + 1] = { cx + r * math.cos(at), cy + r * math.sin(at) }
+    end
+end
+
+-- The lines of an icon, as lists of points.
+local function trace(path)
+    local lines, line, x, y = {}, nil, 0, 0
+    for command, rest in path:gmatch("(%a)([^%a]*)") do
+        local v = {}
+        for number in rest:gmatch("-?[%d.]+") do v[#v + 1] = tonumber(number) end
+        if command == "M" then
+            line = {}
+            lines[#lines + 1] = line
+            x, y = v[1], v[2]
+            line[1] = { x, y }
+        elseif command == "Z" then
+            line[#line + 1] = { line[1][1], line[1][2] }
+        elseif command == "A" then
+            arc(line, x, y, v[1], v[4] == 1, v[5] == 1, v[6], v[7])
+            x, y = v[6], v[7]
+        else
+            if command == "H" then x = v[1] elseif command == "V" then y = v[1] else x, y = v[1], v[2] end
+            line[#line + 1] = { x, y }
+        end
+    end
+    return lines
+end
+
+local traced = {}
+
+-- There and back again leaves nothing to fill, so only the outline shows: a stroke.
+function draw.icon(name, x, y, scale, rotation, ink, a, extra)
+    if a <= 0.004 then return nil end
+    traced[name] = traced[name] or trace(draw.icons[name])
+    local cos, sin = math.cos(rotation) * scale, math.sin(rotation) * scale
+    local out = {}
+    local function put(p, first)
+        local dx, dy = p[1] - 12, p[2] - 12
+        out[#out + 1] = ("%s%.2f %.2f"):format(first and "m " or "l ", x + dx * cos - dy * sin, y + dx * sin + dy * cos)
+    end
+    for _, line in ipairs(traced[name]) do
+        for i, p in ipairs(line) do put(p, i == 1) end
+        for i = #line - 1, 1, -1 do put(line[i]) end
+    end
+    local c, t = color.ass(ink), alpha(a)
+    return ("{\\an7\\pos(0,0)\\shad0\\bord%.2f\\1c%s\\3c%s\\1a%s\\3a%s%s\\p1}%s"):format(
+        0.9 * scale, c, c, t, t, extra or "", table.concat(out, " "))
+end
+
+-- Text -----------------------------------------------------------------------
+
+draw.font = "sans-serif"
+local LINE = 1.3 -- height of a line against the size of the letters, for most fonts
+
+local escaped, widths, count = {}, {}, 0
+
+local function escape(text)
+    if not escaped[text] then
+        escaped[text] = mp.command_native({ "escape-ass", (text:gsub("[\r\n]+", " ")) }) or text
+    end
+    return escaped[text]
+end
+
+local function style(size, weight) return ("\\fn%s\\fs%.2f\\b%d\\bord0\\shad0"):format(draw.font, size * LINE, weight or 500) end
+
+function draw.text(text, x, y, size, ink, a, o)
+    if a <= 0.004 or text == "" then return nil end
+    o = o or {}
+    return ("{\\an%d\\pos(%.2f,%.2f)\\q2%s\\1c%s\\1a%s%s}%s"):format(
+        o.an or 5, x, y, style(size, o.weight), color.ass(ink), alpha(a), o.extra or "", escape(text))
+end
+
+local probe
+local function right_edge(text, size, weight)
+    local w, h = mp.get_osd_size()
+    if not w or w < 1 then return end
+    probe = probe or mp.create_osd_overlay("ass-events")
+    probe.hidden, probe.compute_bounds, probe.res_x, probe.res_y = true, true, w, h
+    probe.data = ("{\\an7\\pos(0,0)%s}%s"):format(style(size, weight), escape(text))
+    local bounds = probe:update()
+    return bounds and bounds.x1
+end
+
+-- Slow, about 5 ms, so every answer is kept.
+function draw.width(text, size, weight)
+    if text == "" then return 0 end
+    text = text:gsub("%d", "0") -- so that a clock keeps its width
+    local key = ("%s|%.1f|%d|%s"):format(draw.font, size, weight or 500, text)
+    if not widths[key] then
+        if count > 2000 then widths, escaped, count = {}, {}, 0 end
+        -- mpv rounds the last letter up to 16 pixels, so end with the same one and take it off again
+        local stop = ("%s|%.1f|%d"):format(draw.font, size, weight or 500)
+        widths[stop] = widths[stop] or right_edge("|", size, weight)
+        local edge = widths[stop] and right_edge(text .. "|", size, weight)
+        if not edge then return #text * size * 0.55 end
+        widths[key] = edge - widths[stop]
+        count = count + 1
+    end
+    return widths[key]
+end
+
+local fitted = {}
+-- The text, or as much of it as fits, with an ellipsis.
+function draw.fit(text, size, weight, most)
+    local width = draw.width(text, size, weight)
+    if width <= most then return text, width end
+    local key = ("%s|%.1f|%d"):format(text, size, most)
+    if not fitted[key] then
+        local letters = {}
+        for letter in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do letters[#letters + 1] = letter end
+        local low, high = 0, #letters
+        while low < high do
+            local middle = math.ceil((low + high) / 2)
+            if draw.width(table.concat(letters, "", 1, middle) .. "…", size, weight) <= most then low = middle else high = middle - 1 end
+        end
+        local short = table.concat(letters, "", 1, low):gsub("%s+$", "") .. "…"
+        fitted[key] = { short, draw.width(short, size, weight) }
+    end
+    return fitted[key][1], fitted[key][2]
+end
+
+return draw

@@ -1,0 +1,1186 @@
+-- expressive-osc: Material 3 Expressive controls for mpv, in the accent color of the desktop.
+-- Settings are in script-opts/expressive-osc.conf.
+
+local mp = require "mp"
+local msg = require "mp.msg"
+local utils = require "mp.utils"
+local config = require "config"
+local color = require "color"
+local accent = require "accent"
+local draw = require "draw"
+local items = require "items"
+
+local c, C                 -- the config, and the palette
+local state = {}           -- observed properties
+local S, W, H, HIDPI = 1, 0, 0, 1
+local wake
+
+local function clamp(x, a, b) return math.max(a, math.min(b, x)) end
+local function lerp(a, b, t) return a + (b - a) * t end
+local function value(v) if type(v) == "function" then return v() end return v end
+
+-- Springs --------------------------------------------------------------------
+
+local moving = false -- whether anything moved in this frame
+
+local Spring = {}
+Spring.__index = Spring
+-- The defaults overshoot by 8%, like the title bar buttons of KDE Expressive.
+local function spring(x, k, d) return setmetatable({ x = x, t = x, v = 0, k = k or 375, d = d or 24 }, Spring) end
+function Spring:step(dt)
+    if self.x == self.t and self.v == 0 then return self.x end
+    local n = math.max(1, math.ceil(dt / 0.004))
+    local h = dt / n
+    for _ = 1, n do
+        self.v = self.v + (self.k * (self.t - self.x) - self.d * self.v) * h
+        self.x = self.x + self.v * h
+    end
+    if math.abs(self.v) < 0.02 and math.abs(self.t - self.x) < 0.002 then self.x, self.v = self.t, 0 else moving = true end
+    return self.x
+end
+function Spring:set(x) self.x, self.t, self.v = x, x, 0 end
+
+-- Layout ---------------------------------------------------------------------
+
+local pieces, timeline = {}, nil
+-- The first of these goes first when the window is too narrow.
+local DROP = {
+    "button", "loop-playlist", "loop-file", "shuffle", "duration", "chapter", "video", "quality", "remaining", "playlist",
+    "audio", "menu", "previous", "elapsed", "next", "subtitles", "fullscreen",
+}
+local TEXT = 13
+
+local function new_segment(name, group, height)
+    local item = items.all[name]
+    return {
+        name = name, item = item, group = group, height = height, width = 0,
+        w = spring(0), l = spring(4), r = spring(4), scale = spring(1, 312, 28), turn = spring(0, 300, 30), tint = 0,
+    }
+end
+
+local function icon_of(item) return value(item.icon) end
+
+local function set_width(seg)
+    local item, text = seg.item, seg.item.text and seg.item.text() or ""
+    if item.title then
+        seg.width = draw.width(text, TEXT * S, 600) / S + 16
+    elseif text ~= "" then
+        seg.width = draw.width(text, TEXT * S, 500) / S + (item.icon and 49 or 26)
+    else
+        seg.width = seg.height == 28 and 36 or 42
+    end
+end
+
+local function build()
+    pieces, timeline = {}, nil
+    items.all_buttons(c.buttons)
+    for _, place in ipairs(config.PLACES) do
+        local zone, side = place:match("^(%a+)%-(%a+)$")
+        local function piece() return { zone = zone, side = side, segs = {}, p = spring(0, zone == "top" and 260 or 240, zone == "top" and 24 or 31) } end
+        local all = zone == "top" and piece()
+        for g, group in ipairs(c[place]) do
+            local one = all or piece()
+            for _, name in ipairs(group) do one.segs[#one.segs + 1] = new_segment(name, g, zone == "top" and 28 or 32) end
+            if not all then pieces[#pieces + 1] = one end
+        end
+        if all and #all.segs > 0 then pieces[#pieces + 1] = all end
+    end
+    if c.timeline ~= "no" then
+        timeline = { zone = c.timeline, timeline = true, segs = {}, p = spring(0, 240, 31), swell = {} }
+        pieces[#pieces + 1] = timeline
+    end
+end
+
+-- The segments of a piece that are on screen now.
+local function visible(piece)
+    local list = {}
+    for _, seg in ipairs(piece.segs) do
+        if not seg.dropped and (not seg.item.when or seg.item.when()) then list[#list + 1] = seg end
+    end
+    for i, seg in ipairs(list) do
+        seg.first = i == 1 or list[i - 1].group ~= seg.group
+        seg.last = i == #list or list[i + 1].group ~= seg.group
+        seg.gap = i == 1 and 0 or seg.first and 9 or 3
+    end
+    return list
+end
+
+local function width_of(list, target)
+    local w = 0
+    for _, seg in ipairs(list) do w = w + seg.gap + (target and seg.width or seg.w.x) end
+    return w
+end
+
+local has_row = false
+
+-- Drops the least needed items until the bottom row fits, and shortens the title.
+local function fit()
+    local row = {}
+    for _, piece in ipairs(pieces) do
+        for _, seg in ipairs(piece.segs) do
+            seg.dropped = nil
+            if not seg.item.when or seg.item.when() then set_width(seg) end
+        end
+        if piece.zone == "bottom" and not piece.timeline then row[#row + 1] = piece end
+    end
+    local function needed()
+        local side = { left = 0, center = 0, right = 0 }
+        for _, piece in ipairs(row) do
+            local list = visible(piece)
+            if #list > 0 then side[piece.side] = side[piece.side] + width_of(list, true) + 16 end
+        end
+        if side.center > 0 then return 2 * math.max(side.left, side.right) + side.center end
+        return side.left + side.right
+    end
+    local room = W / S - 24
+    for _, name in ipairs(DROP) do
+        for _, piece in ipairs(row) do
+            for _, seg in ipairs(piece.segs) do
+                if needed() <= room then break end
+                if seg.name == name or name == "button" and seg.name:match("^button%-") then seg.dropped = true end
+            end
+        end
+    end
+    has_row = false
+    for _, piece in ipairs(row) do has_row = has_row or #visible(piece) > 0 end
+
+    local others, titled = 0, nil
+    for _, piece in ipairs(pieces) do
+        if piece.zone == "top" and not piece.timeline then
+            for _, seg in ipairs(visible(piece)) do
+                if seg.item.title then titled = seg else others = others + seg.width + seg.gap end
+            end
+            others = others + 12 + 32
+        end
+    end
+    if titled then titled.width = math.min(titled.width, math.max(60, W / S - others)) end
+
+    for _, piece in ipairs(pieces) do
+        for _, seg in ipairs(piece.segs) do if seg.w.t == 0 or seg.item.title then seg.w:set(seg.width) end end
+    end
+end
+
+-- Distances from the bottom and the top edge, to stay clear of the controls.
+local function below() return timeline and timeline.zone == "bottom" and (has_row and 102 or 56) or has_row and 60 or 16 end
+local function above() return timeline and timeline.zone == "top" and 96 or 52 end
+
+-- Where a piece rests: x, y, width, height.
+local function place(piece, animated)
+    if piece.timeline then
+        local y = piece.zone == "top" and 50 * S or H - ((has_row and 58 or 12) + 36) * S
+        return 12 * S, y, W - 24 * S, 36 * S
+    end
+    local list = visible(piece)
+    if #list == 0 then return end
+    local top = piece.zone == "top"
+    local w = (width_of(list, not animated) + (top and 12 or 8)) * S
+    local h = 40 * S
+    if top then
+        return piece.side == "left" and 0 or piece.side == "right" and W - w or (W - w) / 2, 0, w, h
+    end
+    -- groups of one side stand next to each other
+    local before, total, seen = 0, 0, false
+    for _, other in ipairs(pieces) do
+        if other.zone == "bottom" and other.side == piece.side and not other.timeline then
+            local l = visible(other)
+            if #l > 0 then
+                if other == piece then seen = true end
+                local width = (width_of(l, not animated) + 16) * S
+                if not seen then before = before + width end
+                total = total + width
+            end
+        end
+    end
+    total = total - 8 * S
+    local x = piece.side == "left" and 12 * S or piece.side == "right" and W - 12 * S - total or (W - total) / 2
+    return x + before, H - 52 * S, w, h
+end
+
+-- Playback -------------------------------------------------------------------
+
+local chapters = {} -- { from, to, title, kind }
+
+local KINDS = {
+    { "opening", "^op%f[%A]", " op$", "^opening", "^intro$", "^オープニング" },
+    { "ending", "^ed%f[%A]", " ed$", "^ending", "^outro$", "^エンディング" },
+}
+local function kind_of(title)
+    title = title:lower()
+    for _, names in ipairs(KINDS) do
+        for i = 2, #names do if title:find(names[i]) then return names[1] end end
+    end
+end
+
+local function update_chapters()
+    chapters = {}
+    local list, duration = state["chapter-list"] or {}, state.duration
+    if not duration then return end
+    if not list[1] or list[1].time > 0.5 then chapters[1] = { from = 0, title = "" } end
+    for i, chapter in ipairs(list) do
+        local title = chapter.title or ""
+        if chapter.time < duration then
+            chapters[#chapters + 1] = { from = math.max(0, chapter.time), title = title ~= "" and title or "Chapter " .. i, kind = kind_of(title) }
+        end
+    end
+    for i, chapter in ipairs(chapters) do chapter.to = chapters[i + 1] and chapters[i + 1].from or duration end
+end
+
+local function chapter_at(t)
+    for i = #chapters, 1, -1 do if t >= chapters[i].from then return chapters[i] end end
+    return chapters[1]
+end
+items.chapter_name = function(t)
+    local chapter = chapter_at(t)
+    return chapter and chapter.title or ""
+end
+
+-- One seek at a time, so that dragging never piles them up.
+local seek = { busy = false }
+local function seek_to(t)
+    state.time = t
+    if seek.busy then seek.wanted = t return end
+    seek.busy, seek.wanted = true, nil
+    mp.commandv("seek", t, "absolute+exact")
+    seek.timer:kill()
+    seek.timer:resume()
+end
+local function seek_done()
+    seek.busy = false
+    seek.timer:kill()
+    if seek.wanted then seek_to(seek.wanted) end
+    wake()
+end
+seek.timer = mp.add_timeout(1, seek_done) -- in case it never arrives
+seek.timer:kill()
+mp.register_event("playback-restart", seek_done)
+
+-- Skip button ----------------------------------------------------------------
+
+local skip = { p = spring(0, 360, 28), since = 0, w = spring(0) }
+
+local function capital(text) return (text:gsub("^%l", string.upper)) end
+
+-- mpv-oped knows its sections better than their chapters do, so it goes first.
+local function skip_section()
+    local section = state["user-data/mpv-oped/section"]
+    if type(section) == "table" and section.stop then
+        if not c.skip[section.kind == "op" and "opening" or "ending"] then return end
+        return { label = capital(section.label:lower()), to = section.stop, oped = true }
+    end
+    local chapter = state.time and chapter_at(state.time)
+    if chapter and chapter.kind and c.skip[chapter.kind] then
+        return { label = "Skip " .. chapter.kind, to = chapter.to }
+    end
+end
+
+local function do_skip()
+    local section = skip.section
+    if not section then return end
+    if section.oped then mp.commandv("script-binding", "mpv_oped/skip")
+    elseif section.to < state.duration - 0.5 then seek_to(section.to)
+    else items.go(1) end
+end
+
+-- Pointer and menu -----------------------------------------------------------
+
+local mouse                -- { x, y } while the pointer is in the window
+local hits = {}            -- what can be clicked, the topmost last
+local hover, pressed       -- entries of hits
+local drag = false         -- whether the timeline is being dragged
+local tip = { p = spring(0, 360, 32), since = 0 }
+local thumb = { p = spring(0, 300, 32), up = spring(0, 500, 44), info = nil }
+local head = spring(0, 520, 42)
+local grab, split = spring(0), spring(0, 420, 24)
+local wave = { phase = 0, front = 0, energy = 0 }
+local menu = { h = spring(0, 330, 27), w = spring(0, 330, 27), x = spring(0, 330, 27), scroll = spring(0, 420, 40), query = "" }
+
+local function menu_filter()
+    menu.rows = {}
+    local wanted = menu.query:lower()
+    for _, row in ipairs(menu.data.list) do
+        local at = wanted == "" and 0 or row.text:lower():find(wanted, 1, true)
+        if at then menu.rows[#menu.rows + 1] = row end
+    end
+    menu.at = clamp(menu.at or 1, 1, math.max(1, #menu.rows))
+end
+
+local function menu_size()
+    local width = math.min((menu.data.wide and 380 or 290) * S, W - 24 * S)
+    local room = H - (menu.up and below() or above()) * S - 12 * S - 50 * S
+    local fits = math.max(1, math.floor((room + 2 * S) / (34 * S)))
+    local shown = math.min(math.max(1, #menu.rows), fits, 8)
+    return width, 44 * S + (shown * 34 - 2) * S + 6 * S, shown
+end
+
+local function menu_reveal()
+    local _, _, shown = menu_size()
+    local top = menu.scroll.t
+    if menu.at - 1 < top then top = menu.at - 1 elseif menu.at > top + shown then top = menu.at - shown end
+    menu.scroll.t = clamp(top, 0, math.max(0, #menu.rows - shown))
+end
+
+local menu_keys = {}
+local function close_menu()
+    if not menu.open then return end
+    menu.open = false
+    for name in pairs(menu_keys) do mp.remove_key_binding(name) end
+    menu_keys = {}
+    wake()
+end
+
+local function choose(row)
+    close_menu()
+    if row then row.act() end
+end
+
+local function open_menu(name, seg)
+    if menu.open and menu.name == name then return close_menu() end
+    local data = items.menus[name]()
+    if not seg then -- from another menu: where that one was
+        seg = menu.seg
+        for _, piece in ipairs(pieces) do
+            for _, other in ipairs(visible(piece)) do if other.name == name then seg = other end end
+        end
+    end
+    close_menu()
+    local x = seg and seg.x0 or W / 2
+    if menu.h.x < 4 then
+        menu.w:set(seg and seg.x1 - seg.x0 or 40 * S)
+        menu.h:set(0)
+        menu.x:set(x)
+    end
+    menu.open, menu.name, menu.data, menu.seg, menu.query = true, name, data, seg, ""
+    menu.up = not seg or seg.height == 32
+    menu.at = 1
+    for i, row in ipairs(data.list) do if row.chosen then menu.at = i end end
+    menu_filter()
+    menu.scroll:set(0)
+    menu_reveal()
+    menu.scroll:set(menu.scroll.t)
+
+    local function key(keys, id, act, options)
+        id = "expressive-" .. id
+        menu_keys[id] = true
+        mp.add_forced_key_binding(keys, id, function(event)
+            act(event)
+            wake()
+        end, options)
+    end
+    local function step(by) return function()
+        if #menu.rows > 0 then menu.at = (menu.at - 1 + by) % #menu.rows + 1 menu_reveal() end
+    end end
+    local function scroll(by) return function()
+        local _, _, shown = menu_size()
+        menu.scroll.t = clamp(menu.scroll.t + by, 0, math.max(0, #menu.rows - shown))
+    end end
+    local repeats = { repeatable = true }
+    key("ESC", "esc", close_menu)
+    key("ENTER", "enter", function() choose(menu.rows[menu.at]) end)
+    key("KP_ENTER", "kp-enter", function() choose(menu.rows[menu.at]) end)
+    key("UP", "up", step(-1), repeats)
+    key("DOWN", "down", step(1), repeats)
+    key("WHEEL_UP", "wheel-up", scroll(-1), repeats)
+    key("WHEEL_DOWN", "wheel-down", scroll(1), repeats)
+    local function edited()
+        menu.at = 1
+        menu.scroll:set(0)
+        menu_filter()
+    end
+    key("BS", "backspace", function()
+        menu.query = menu.query:gsub("[%z\1-\127\194-\244][\128-\191]*$", "")
+        edited()
+    end, repeats)
+    key("ANY_UNICODE", "text", function(event)
+        if event.event ~= "up" and event.key_text and event.key_text ~= "" then
+            menu.query = menu.query .. event.key_text
+            edited()
+        end
+    end, { repeatable = true, complex = true })
+    wake()
+end
+
+local function in_hit(hit, m) return m and m.x >= hit.x0 and m.x < hit.x1 and m.y >= hit.y0 and m.y < hit.y1 end
+
+local function find_hit()
+    if not mouse then return end
+    for i = #hits, 1, -1 do if in_hit(hits[i], mouse) then return hits[i] end end
+end
+
+local function same(a, b) return a and b and a.id == b.id end
+
+local function timeline_time(x)
+    return clamp((x - 24 * S) / (W - 48 * S), 0, 1) * (state.duration or 0)
+end
+
+local buttons_bound, wheel_bound = false, false
+
+local held = false
+local function on_down()
+    held = true
+    local hit = find_hit()
+    if menu.open and not (hit and (hit.menu or hit.seg and hit.seg.item.menu)) then
+        close_menu() -- and nothing else
+        pressed = { id = "none" }
+    elseif hit and hit.drag then
+        mp.command("begin-vo-dragging")
+    elseif hit then
+        pressed = hit
+        if hit.timeline then
+            drag = true
+            seek_to(timeline_time(mouse.x))
+        end
+    end
+    wake()
+end
+local function on_up()
+    if not held then on_down() end -- a remote key press is only an up
+    local hit = find_hit()
+    if pressed and same(hit, pressed) and hit.act then hit.act() end
+    held, pressed, drag = false, nil, false
+    wake()
+end
+-- With an area of its own, because mpv moves the window instead when a plain binding is held.
+mp.set_key_bindings({ { "mbtn_left", on_up, on_down }, { "mbtn_left_dbl", "ignore" } }, "expressive-click", "force")
+
+local function bind()
+    local wanted = menu.open or drag or pressed ~= nil or hover ~= nil
+    if wanted ~= buttons_bound then
+        buttons_bound = wanted
+        if wanted then
+            mp.set_mouse_area(0, 0, W, H, "expressive-click")
+            mp.enable_key_bindings("expressive-click")
+        else
+            mp.disable_key_bindings("expressive-click")
+        end
+    end
+    local wheel = not menu.open and hover ~= nil and hover.timeline == true
+    if wheel ~= wheel_bound then
+        wheel_bound = wheel
+        if wheel then
+            local function by(step) return function()
+                if state.duration then seek_to(clamp((state.time or 0) + step, 0, state.duration - 0.1)) end
+                wake()
+            end end
+            mp.add_forced_key_binding("WHEEL_UP", "expressive-seek-up", by(5), { repeatable = true })
+            mp.add_forced_key_binding("WHEEL_DOWN", "expressive-seek-down", by(-5), { repeatable = true })
+        else
+            mp.remove_key_binding("expressive-seek-up")
+            mp.remove_key_binding("expressive-seek-down")
+        end
+    end
+end
+
+-- Drawing --------------------------------------------------------------------
+
+local overlay = mp.create_osd_overlay("ass-events")
+overlay.z = 50
+local out = {}
+local function put(event) if event then out[#out + 1] = event end end
+
+local function plate(x, y, w, h, r, a, fill)
+    local path = draw.rect(x, y, w, h, r)
+    put(draw.shadow(path, a, 5 * S))
+    put(draw.shape(path, fill or C.surface, a))
+end
+
+local function draw_segments(list, x, y, dt, a, now)
+    local down
+    for _, seg in ipairs(list) do if pressed and pressed.seg == seg and same(hover, pressed) or (seg.kick or 0) > now then down = seg end end
+    local mates = -1
+    if down then for _, seg in ipairs(list) do if seg.group == down.group then mates = mates + 1 end end end
+    for _, seg in ipairs(list) do
+        local item, full = seg.item, seg.height / 2
+        local over = not item.info and hover ~= nil and hover.seg == seg and not (menu.open and not item.menu)
+        local on, open = item.on and item.on(), menu.open and menu.seg == seg
+        -- the pressed segment takes 8, the others of its group give them
+        local w = seg.width
+        if down == seg then w = w + 8 elseif down and seg.group == down.group and mates > 0 then w = w - 8 / mates end
+        seg.w.t = w
+        local inner = down == seg and 8 or (over or on or open) and full or 4
+        local outer = down == seg and 8 or full
+        seg.l.t, seg.r.t = seg.first and outer or inner, seg.last and outer or inner
+        seg.scale.t = down == seg and 0.9 or over and 1.12 or 1
+        seg.turn.t = item.danger and over and math.pi / 2 or 0
+        for _, s in ipairs({ seg.w, seg.l, seg.r, seg.scale, seg.turn }) do s:step(dt) end
+        local tint = down == seg and 1.2 or (over or on) and 1 or 0
+        if math.abs(tint - seg.tint) > 0.01 then
+            seg.tint = lerp(seg.tint, tint, 1 - math.exp(-dt * 28))
+            moving = true
+        else seg.tint = tint end
+
+        x = x + seg.gap * S
+        local sw, sh = seg.w.x * S, seg.height * S
+        seg.x0, seg.x1, seg.y0 = x, x + sw, y
+        local fill, ink = color.mix(C.tone, C.hover, seg.tint), C.ink
+        if item.info then fill = C.box end
+        if item.dim then ink = C.dim end
+        if open then fill, ink = C.primary, C.on_primary
+        elseif item.danger then fill, ink = color.mix(C.tone, C.danger, math.min(1, seg.tint)), color.mix(C.ink, C.surface, math.min(1, seg.tint)) end
+        if not item.title then put(draw.shape(draw.rect(x, y, sw, sh, seg.l.x * S, seg.r.x * S), fill, a)) end
+
+        local icon, text = icon_of(item), item.text and item.text() or ""
+        local cx, cy = x + sw / 2, y + sh / 2
+        if item.title then
+            local short = draw.fit(text, TEXT * S, 600, sw - 16 * S + 1)
+            put(draw.text(short, x + 8 * S, cy, TEXT * S, ink, a, { an = 4, weight = 600 }))
+        elseif icon and text ~= "" then
+            local tw = draw.width(text, TEXT * S)
+            local left = cx - (tw + 29 * S) / 2
+            put(draw.icon(icon, left + 12 * S, cy, S * (1 + (seg.scale.x - 1) * 0.4), 0, ink, a))
+            put(draw.text(text, left + 29 * S, cy, TEXT * S, ink, a, { an = 4 }))
+        elseif icon then
+            put(draw.icon(icon, cx, cy, S * seg.scale.x * (seg.height == 28 and 0.92 or 1), seg.turn.x, ink, a))
+        else
+            put(draw.text(text, cx, cy, TEXT * S, ink, a))
+        end
+        x = x + sw
+    end
+end
+
+local function add_hit(x0, y0, x1, y1, hit)
+    hit.x0, hit.y0, hit.x1, hit.y1 = x0, y0, x1, y1
+    hits[#hits + 1] = hit
+end
+
+local function segment_hits(piece, list, x, y, w, h)
+    local top = piece.zone == "top"
+    add_hit(x, y, x + w, y + h, { id = "plate" .. tostring(piece), drag = true })
+    for i, seg in ipairs(list) do
+        if not seg.item.info then
+            -- up to the edges of the piece, so that the very corner of the screen closes the window
+            local x0 = i == 1 and x or seg.x0 - seg.gap / 2 * S
+            local x1 = i == #list and x + w or seg.x1 + 1.5 * S
+            add_hit(x0, top and 0 or y, x1, y + h, { id = seg.name, seg = seg, act = function()
+                if seg.item.menu then open_menu(seg.name, seg) else
+                    close_menu()
+                    seg.item.act()
+                end
+            end })
+        end
+    end
+end
+
+local function draw_piece(piece, dt, now)
+    local list = visible(piece)
+    local x, y, w, h = place(piece, true)
+    if not x then return end
+    local p = piece.p.x
+    if p <= 0.004 then return end
+    if piece.zone == "top" then
+        y = -(1 - math.min(p, 1.12)) * 60 * S
+        local a = clamp(p * 8, 0, 1)
+        draw.edge_height = h
+        local path = draw.edge(x, x + w, y + h, 20 * S, 16 * S, piece.side == "left", piece.side == "right", W)
+        put(draw.shadow(path, a, 5 * S))
+        put(draw.shape(path, C.surface, a))
+        draw_segments(list, x + 6 * S, y + 6 * S, dt, a, now)
+    else
+        local a = clamp(p, 0, 1)
+        y = y + (1 - a) * 12 * S
+        plate(x, y, w, h, 20 * S, a)
+        draw_segments(list, x + 4 * S, y + 4 * S, dt, a, now)
+    end
+    if p > 0.3 then segment_hits(piece, list, x, y, w, h) end
+end
+
+-- The played part of a chapter, along the wave.
+local function wavy(x, y, w, h, l, r, f)
+    if w < 0.8 then return "" end
+    local most = math.min(w, h) / 2
+    l, r = clamp(l, 0.01, most), clamp(r, 0.01, most)
+    local xs, last, middle = {}, x + w, y + h / 2
+    for i = 0, 6 do xs[#xs + 1] = x + l * (1 - math.cos(i / 6 * math.pi / 2)) end
+    local at = x + l + 3 * S
+    while at < last - r - 1 do xs[#xs + 1] = at at = at + 3 * S end
+    for i = 6, 0, -1 do xs[#xs + 1] = last - r * (1 - math.cos(i / 6 * math.pi / 2)) end
+    local points, back = {}, {}
+    for i, px in ipairs(xs) do
+        local inset = 0
+        if px - x < l then inset = l - math.sqrt(math.max(0, l * l - (l - px + x) ^ 2))
+        elseif last - px < r then inset = r - math.sqrt(math.max(0, r * r - (r - last + px) ^ 2)) end
+        points[i] = { px, middle + f(px) - h / 2 + inset }
+        back[i] = { px, middle + f(px) + h / 2 - inset }
+    end
+    for i = #back, 1, -1 do points[#points + 1] = back[i] end
+    return draw.polygon(points)
+end
+
+local function smooth(x) x = clamp(x, 0, 1) return x * x * (3 - 2 * x) end
+
+local function draw_timeline(dt)
+    local x, y, w, h = place(timeline)
+    local a = clamp(timeline.p.x, 0, 1)
+    local duration = state.duration
+    if a <= 0.004 or not duration or duration <= 0 then return end
+    y = y + (1 - a) * (timeline.zone == "top" and -12 or 12) * S
+    plate(x, y, w, h, 18 * S, a)
+
+    local middle, open, left, width = y + h / 2, lerp(0.3, 1, a), 24 * S, W - 48 * S
+    local function X(t) return left + width * clamp(t / duration, 0, 1) end
+    local time = state.time or 0
+    head.t = time
+    if drag or math.abs(head.t - head.x) < 1.5 then head:set(time) else head:step(dt) end
+    grab.t, split.t = drag and 1 or 0, state.pause and 1 or 0
+    grab:step(dt)
+    split:step(dt)
+    local hx, thick = X(head.x), lerp(4, 6, grab.x) * S
+    local apart = clamp(split.x, 0, 1.3) * 4 * S
+    local gap = thick / 2 + 4 * S + apart
+
+    local waving = c.wave == "yes"
+    if waving then
+        local front = clamp(wave.front + (state.pause and 1 or -1) * dt * 1100 * S, 0, W + 90 * S)
+        if front ~= wave.front or not state.pause or drag then moving = true end
+        wave.front = front
+        wave.energy = lerp(wave.energy, drag and 1.6 or 0, 1 - math.exp(-dt * 9))
+        if not state.pause or drag then wave.phase = wave.phase + dt * (drag and 7 or 2.6) end
+    end
+    local function lift(px)
+        local q = hx - px
+        local calm = smooth((wave.front - q) / (90 * S))
+        return S * ((1 - calm) * 2.3 + wave.energy) * smooth((q - gap) / (26 * S)) * smooth((px - left) / (16 * S))
+            * math.sin((px - left) / S / 46 * 2 * math.pi - wave.phase)
+    end
+
+    local shows, segs = c["timeline-shows"], {}
+    for _, chapter in ipairs(chapters) do
+        local hot = chapter.kind and shows[chapter.kind]
+        local last = segs[#segs]
+        if shows.chapters or hot or not last or last.hot then segs[#segs + 1] = { from = chapter.from, to = chapter.to, hot = hot }
+        else last.to = chapter.to end
+    end
+    local at = thumb.time
+    local paths = { track = {}, track_hot = {}, primary = {}, play_hot = {} }
+    for i, seg in ipairs(segs) do
+        local swell = timeline.swell[i]
+        if not swell then swell = spring(0) timeline.swell[i] = swell end
+        swell.t = at and at >= seg.from and at < seg.to and 1 or 0
+        swell:step(dt)
+        local first, final = i == 1, i == #segs
+        local sh = (seg.hot and 12 + 6 * swell.x or 16 + 6 * swell.x) * S * open
+        local inner, cut = lerp(3, 9, clamp(swell.x, 0, 1)) * S, 3 * S
+        local x0, x1 = X(seg.from) + (first and 0 or 1.5 * S), X(seg.to) - (final and 0 or 1.5 * S)
+        if x1 - x0 < 2 * S then x1 = x0 + 2 * S end -- very short chapters stay visible
+        local rl, rr, top = first and sh / 2 or inner, final and sh / 2 or inner, middle - sh / 2
+        if x0 < hx - gap then
+            local stop = math.min(x1, hx - gap)
+            local list = seg.hot and paths.play_hot or paths.primary
+            local r = stop < x1 and cut or rr
+            list[#list + 1] = waving and wavy(x0, top, stop - x0, sh, rl, r, lift) or draw.rect(x0, top, stop - x0, sh, rl, r)
+        end
+        if x1 > hx + gap then
+            local start = math.max(x0, hx + gap)
+            local list = seg.hot and paths.track_hot or paths.track
+            list[#list + 1] = draw.rect(start, top, x1 - start, sh, start > x0 and cut or rl, rr)
+        end
+    end
+    for name, list in pairs(paths) do put(draw.shape(table.concat(list), C[name], a)) end
+
+    if at and not drag and math.abs(X(at) - hx) > gap then
+        put(draw.shape(draw.rect(X(at) - 1.5 * S, middle - 12 * S, 3 * S, 24 * S, 0), C.surface, a))
+    end
+    -- one bar while playing, two while paused
+    local bar = lerp(28, 30, grab.x) * S * lerp(0.4, 1, a)
+    local function handle(px) return draw.rect(px - thick / 2, middle - bar / 2, thick, bar, thick / 2) end
+    put(draw.shape(apart < 0.3 and handle(hx) or handle(hx - apart) .. handle(hx + apart), C.ink, a))
+
+    if timeline.p.x > 0.3 then
+        add_hit(x, y, x + w, y + h, { id = "timeline", timeline = true })
+        -- so does the bottom edge of the screen
+        if timeline.zone == "bottom" then add_hit(0, H - 10 * S, W, H, { id = "timeline", timeline = true }) end
+    end
+end
+
+local thumb_shown
+local function show_picture(time, x, y)
+    if time then
+        local key = ("%.1f %d %d"):format(time, x, y)
+        if key ~= thumb_shown then
+            thumb_shown = key
+            mp.commandv("script-message-to", "thumbfast", "thumb", time, x, y)
+        end
+    elseif thumb_shown then
+        thumb_shown = nil
+        mp.commandv("script-message-to", "thumbfast", "clear")
+    end
+end
+
+local function draw_skip(dt, now)
+    local section = skip_section()
+    if section then
+        if not skip.section or skip.section.to ~= section.to then skip.since = now end
+        skip.section = section
+    end
+    local open = false
+    for _, piece in ipairs(pieces) do open = open or piece.zone == "bottom" and piece.want end
+    local near = skip.x0 and mouse and mouse.x > skip.x0 - c.near * HIDPI and mouse.y > skip.y0 - c.near * HIDPI
+        and mouse.y < skip.y0 + 40 * S + c.near * HIDPI
+    skip.p.t = section and not (menu.open and menu.up) and (now - skip.since < 8 or open or near) and 1 or 0
+    if section and now - skip.since < 8 then skip.until_time = skip.since + 8 else skip.until_time = nil end
+    skip.p:step(dt)
+    local p = skip.p.x
+    if p <= 0.01 then
+        if not section then skip.section, skip.x0 = nil, nil end
+        return
+    end
+    section = skip.section
+    local left = items.time(section.to - (state.time or 0))
+    local lw, tw = draw.width(section.label, TEXT * S) + 26 * S, draw.width(left, TEXT * S) + 26 * S
+    local w, h = lw + tw + 11 * S, 40 * S
+    local x, y = W - 12 * S - w, H - below() * S - h
+    skip.x0, skip.y0 = x, y
+    local a, z = clamp(p, 0, 1), lerp(0.8, 1, p)
+    local over = hover and hover.id == "skip"
+    local down = over and pressed and pressed.id == "skip"
+    local rx, ry = x + w, y + h -- grows out of its corner
+    local function px(v) return rx - (rx - v) * z end
+    local function py(v) return ry - (ry - v) * z end
+    plate(px(x), py(y), w * z, h * z, 20 * S * z, a)
+    put(draw.shape(draw.rect(px(x + 4 * S), py(y + 4 * S), lw * z, 32 * S * z, (down and 8 or 16) * S, (down and 8 or over and 16 or 4) * S), C.primary, a))
+    put(draw.shape(draw.rect(px(x + 7 * S + lw), py(y + 4 * S), tw * z, 32 * S * z, 4 * S, 16 * S), C.box, a))
+    put(draw.text(section.label, px(x + 4 * S + lw / 2), py(y + 20 * S), TEXT * S * z, C.on_primary, a))
+    put(draw.text(left, px(x + 7 * S + lw + tw / 2), py(y + 20 * S), TEXT * S * z, C.ink, a))
+    if p > 0.5 and section then add_hit(x, y, x + w, y + h, { id = "skip", act = do_skip }) end
+end
+
+local function draw_preview(dt)
+    local want = timeline and thumb.time ~= nil and timeline.p.x > 0.5 and state.duration
+    thumb.p.t = want and 1 or 0
+    thumb.p:step(dt)
+    local p = thumb.p.x
+    if p <= 0.01 or not thumb.last then show_picture() return end
+    local info = thumb.info
+    local picture = info and not info.disabled and c["timeline-shows"].thumbnail and H > 300 * S
+    local tw, th = 0, 0
+    if picture then tw, th = info.width, info.height end
+    local title = items.chapter_name(thumb.last)
+    local clock = items.time(thumb.last)
+    local cw = draw.width(clock, TEXT * S)
+    local w = math.max(tw + 8 * S, 104 * S)
+    if picture then title = draw.fit(title, TEXT * S, 500, w - cw - 32 * S)
+    elseif title ~= "" then
+        title = draw.fit(title, TEXT * S, 500, 200 * S)
+        w = math.max(w, cw + draw.width(title, TEXT * S) + 36 * S)
+    end
+    local h = (picture and th + 4 * S or 0) + 32 * S
+    local pointer = 24 * S + (W - 48 * S) * clamp(thumb.last / (state.duration or 1), 0, 1)
+    local x = math.floor(clamp(pointer - w / 2, 12 * S, math.max(12 * S, W - 12 * S - w)))
+    local y
+    if timeline and timeline.zone == "top" then
+        y = above() * S - (1 - p) * 14 * S
+    else
+        -- above the skip button instead of over it
+        thumb.up.t = skip.p.t == 1 and skip.x0 and x + w > skip.x0 - 8 * S and 48 * S or 0
+        if p < 0.1 then thumb.up:set(thumb.up.t) end
+        thumb.up:step(dt)
+        y = H - below() * S - thumb.up.x - h + (1 - p) * 14 * S
+    end
+    y = math.floor(y)
+    plate(x, y, w, h, (picture and 8 or 14) * S, clamp(p, 0, 1))
+    local base = y + h - 16 * S
+    if title ~= "" then
+        put(draw.text(clock, x + 12 * S, base, TEXT * S, C.ink, p, { an = 4 }))
+        put(draw.text(title, x + w - 12 * S, base, TEXT * S, C.dim, p, { an = 6 }))
+    else
+        put(draw.text(clock, x + w / 2, base, TEXT * S, C.ink, p))
+    end
+    -- mpv cannot fade a picture, so it waits until its card has nearly arrived
+    if picture and want and p > 0.85 then show_picture(thumb.last, math.floor(x + (w - tw) / 2), math.floor(y + 4 * S))
+    else show_picture() end
+end
+
+local function draw_tip(dt, now)
+    local seg = hover and hover.seg
+    if seg ~= tip.seg_now then tip.seg_now, tip.since = seg, now end
+    local ready = seg and not menu.open and seg.item.tip and now - tip.since > 0.45
+    if seg and not ready and seg.item.tip then moving = true end
+    tip.p.t = ready and 1 or 0
+    if ready then tip.seg, tip.text = seg, value(seg.item.tip) end
+    tip.p:step(dt)
+    local p = tip.p.x
+    if p <= 0.01 or not tip.seg or not tip.seg.x0 then return end
+    local top = tip.seg.height == 28
+    local w, h = draw.width(tip.text, TEXT * S) + 24 * S, 30 * S
+    local x = clamp((tip.seg.x0 + tip.seg.x1) / 2 - w / 2, 12 * S, W - 12 * S - w)
+    local y = top and 48 * S - (1 - p) * 8 * S or H - 58 * S - h + (1 - p) * 8 * S
+    plate(x, y, w, h, 15 * S, clamp(p, 0, 1), C.hover) -- lighter than the timeline, which it may cover
+    put(draw.text(tip.text, x + w / 2, y + h / 2, TEXT * S, C.ink, p))
+end
+
+local function draw_menu(dt)
+    if not menu.open and menu.h.x < 4 then return end
+    local wide, tall, shown = menu_size()
+    local seg = menu.seg
+    local from_x, from_w = seg and seg.x0 or W / 2, seg and seg.x1 and seg.x1 - seg.x0 or 40 * S
+    if menu.open then
+        menu.w.t, menu.h.t = wide, tall
+        menu.x.t = clamp(from_x + from_w / 2 - wide / 2, 12 * S, W - 12 * S - wide)
+    else
+        menu.w.t, menu.h.t, menu.x.t = from_w, 0, from_x
+    end
+    menu.w:step(dt)
+    menu.h:step(dt)
+    menu.x:step(dt)
+    menu.scroll:step(dt)
+    if not menu.open and menu.h.x < 4 then menu.h:set(0) return end
+
+    local x, w, h = menu.x.x, math.max(20 * S, menu.w.x), math.max(0, menu.h.x)
+    local y = menu.up and H - below() * S - h or above() * S
+    local a = clamp(menu.h.x / (50 * S), 0, 1)
+    local inside = clamp(menu.h.x / tall * 1.6 - 0.6, 0, 1) * a
+    plate(x, y, w, h, 20 * S, a)
+
+    -- the contents stand still while the plate grows around them
+    local left = x + (w - wide) / 2
+    local top = menu.up and y + h - tall or y
+    local cx0, cx1 = math.max(x, left) + 6 * S, math.min(x + w, left + wide) - 6 * S
+    local function clip(y0, y1) return ("\\clip(%.1f,%.1f,%.1f,%.1f)"):format(cx0, math.max(y + 6 * S, y0), math.max(cx0, cx1), math.min(y + h - 6 * S, y1)) end
+    local all = clip(y, y + h)
+    put(draw.shape(draw.rect(left + 6 * S, top + 6 * S, wide - 12 * S, 32 * S, 16 * S), C.box, inside, all))
+    put(draw.icon("search", left + 24 * S, top + 22 * S, 0.83 * S, 0, C.dim, inside, all))
+    local tx = left + 40 * S
+    if menu.query == "" then
+        put(draw.text("Type to search " .. menu.data.name, tx + 4 * S, top + 22 * S, TEXT * S, C.dim, inside, { an = 4, extra = all }))
+    else
+        put(draw.text(menu.query, tx, top + 22 * S, TEXT * S, C.ink, inside, { an = 4, extra = all }))
+        tx = tx + draw.width(menu.query, TEXT * S) + 1 * S
+    end
+    put(draw.shape(draw.rect(tx, top + 14 * S, 1.5 * S, 16 * S, 0), C.ink, inside, all))
+
+    local list_top = top + 44 * S
+    local rows = clip(list_top, top + tall - 6 * S)
+    if menu.open then add_hit(x, y, x + w, y + h, { id = "menu", menu = true }) end
+    if #menu.rows == 0 then
+        local none = menu.query == "" and "Nothing here" or "Nothing matches"
+        put(draw.text(none, left + 18 * S, list_top + 16 * S, TEXT * S, C.dim, inside, { an = 4, extra = rows }))
+    end
+    for i = math.max(1, math.floor(menu.scroll.x)), math.min(#menu.rows, math.ceil(menu.scroll.x) + shown + 1) do
+        local row = menu.rows[i]
+        local ry = list_top + (i - 1 - menu.scroll.x) * 34 * S
+        local active = i == menu.at
+        local first, last = i == 1, i == #menu.rows
+        local fill = active and C.hover or row.chosen and C.tone or C.box
+        local round = (active or row.chosen) and 14 or 4
+        local rx, rw = left + 6 * S, wide - 12 * S
+        put(draw.shape(draw.rect(rx, ry, rw, 32 * S, round * S), fill, inside, rows))
+        -- the group is rounder at its ends
+        if round == 4 and (first or last) then
+            put(draw.shape(draw.rect(rx, ry, rw, 32 * S, 4 * S), C.surface, inside, rows))
+            put(draw.shape(draw.rect(rx, ry, rw, 32 * S, 14 * S), fill, inside, rows))
+            put(draw.shape(draw.rect(rx, first and ry + 16 * S or ry, rw, last and first and 0 or 16 * S, 4 * S), fill, inside, rows))
+        end
+        local text = draw.fit(row.text, TEXT * S, 500, rw - (row.chosen and 48 or 24) * S)
+        put(draw.text(text, rx + (active and 16 or 12) * S, ry + 16 * S, TEXT * S, C.ink, inside, { an = 4, extra = rows }))
+        if row.chosen then put(draw.icon("check", rx + rw - 18 * S, ry + 16 * S, 0.83 * S, 0, C.primary, inside, rows)) end
+        if menu.open and ry + 32 * S > list_top and ry < top + tall - 6 * S then
+            add_hit(rx, math.max(ry - S, list_top), rx + rw, math.min(ry + 33 * S, top + tall), { id = "row" .. i, menu = true, row = i, act = function() choose(row) end })
+        end
+    end
+end
+
+-- Pausing: one shape splits into two bars, and they fuse into a triangle again.
+local pulse = { morph = spring(0, 380, 26), w = spring(84, 380, 24), a = spring(0, 420, 36), z = spring(0.6, 380, 27), stop = 0 }
+local BARS = { { { -13, -15 }, { -7, -15 }, { -7, 15 }, { -13, 15 } }, { { 7, -15 }, { 13, -15 }, { 13, 15 }, { 7, 15 } } }
+local PLAY = { { { -10, -16 }, { 3, -8 }, { 3, 8 }, { -10, 16 } }, { { 3, -8 }, { 16, 0 }, { 16, 0 }, { 3, 8 } } }
+
+local function fire_pulse(now)
+    if pulse.a.x < 0.05 then
+        pulse.morph:set(state.pause and 0 or 1)
+        pulse.w:set(state.pause and 64 or 104)
+        pulse.z.x = 0.75
+    end
+    pulse.morph.t, pulse.w.t, pulse.stop = state.pause and 1 or 0, 84, now + 0.62
+end
+
+local function draw_pulse(dt, now)
+    local on = now < pulse.stop
+    if on then moving = true end
+    pulse.a.t, pulse.z.t = on and 1 or 0, on and 1 or 0.86
+    for _, s in ipairs({ pulse.morph, pulse.w, pulse.a, pulse.z }) do s:step(dt) end
+    local a = clamp(pulse.a.x, 0, 1)
+    if a <= 0.01 then return end
+    local z, m = pulse.z.x * S, clamp(pulse.morph.x, 0, 1.08)
+    local w, h = pulse.w.x, 84 - (pulse.w.x - 84) * 0.5
+    local r = lerp(h / 2, 22, clamp(m, 0, 1))
+    local cx, cy = W / 2, H / 2
+    put(draw.shape(draw.rect(cx - (w / 2 + 5) * z, cy - (h / 2 + 5) * z, (w + 10) * z, (h + 10) * z, (r + 5) * z), C.surface, a))
+    put(draw.shape(draw.rect(cx - w / 2 * z, cy - h / 2 * z, w * z, h * z, r * z), C.tone, a))
+    local path = {}
+    for i, bar in ipairs(BARS) do
+        local points = {}
+        for j, p in ipairs(bar) do
+            points[j] = { cx + lerp(PLAY[i][j][1], p[1], m) * z, cy + lerp(PLAY[i][j][2], p[2], m) * z }
+        end
+        path[i] = draw.polygon(points)
+    end
+    put(draw.shape(table.concat(path), C.ink, a, ("\\bord%.2f\\3c%s\\3a&H%02X&"):format(1.75 * z, color.ass(C.ink), math.floor((1 - a) * 255))))
+end
+
+local function draw_line()
+    local shown = c["progress-line"] == "always" or c["progress-line"] == "window" and not state.fullscreen
+    if not shown or not state.duration or state.duration <= 0 then return end
+    local a = 1 - (timeline and clamp(timeline.p.x, 0, 1) or 0)
+    local h = math.max(2, math.floor(2 * S + 0.5))
+    put(draw.shape(draw.rect(0, H - h, math.floor(W * clamp((state.time or 0) / state.duration, 0, 1)), h, 0), C.primary, a))
+end
+
+-- Frame ----------------------------------------------------------------------
+
+local last, shown_data = 0, nil
+local stay = 0 -- keep drawing until then
+local flash = 0 -- the title shows until then
+local layout_key
+
+local function gap_to(x, y, w, h)
+    if not mouse then return math.huge end
+    local dx = math.max(x - mouse.x, 0, mouse.x - x - w)
+    local dy = math.max(y - mouse.y, 0, mouse.y - y - h)
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+local function reveal(now)
+    local near = {}
+    for _, piece in ipairs(pieces) do
+        local x, y, w, h = place(piece)
+        -- the bottom opens as one
+        local key = (piece.zone == "bottom" or piece.timeline) and piece.zone or piece
+        if x then near[key] = math.min(near[key] or math.huge, gap_to(x, y, w, h)) end
+    end
+    local limit = math.min(c.near * HIDPI, H * 0.13)
+    for _, piece in ipairs(pieces) do
+        local distance = near[(piece.zone == "bottom" or piece.timeline) and piece.zone or piece] or math.huge
+        local inside = distance < limit * (piece.near and 1.5 or 1)
+        if piece.near then piece.near = inside
+        elseif inside then
+            piece.since = piece.since or now -- a quick pass does not count
+            if now - piece.since >= 0.08 then piece.near = true end
+            moving = true
+        end
+        if not inside or piece.near then piece.since = nil end
+        local held = menu.open and (piece.zone == "bottom") == menu.up or drag and piece.zone == timeline.zone
+        local titled = false
+        for _, seg in ipairs(piece.segs) do titled = titled or seg.item.title end
+        piece.want = piece.near or held or titled and now < flash
+        piece.p.t = piece.want and 1 or 0
+    end
+end
+
+local ticker
+local function frame()
+    local now = mp.get_time()
+    local dt = clamp(now - last, 0.001, 0.034)
+    last = now
+    if not C or W < 1 then return end
+    moving = false
+    if not seek.busy and not drag then state.time = mp.get_property_number("time-pos") or state.time end
+
+    local key = {}
+    for _, piece in ipairs(pieces) do
+        for _, seg in ipairs(piece.segs) do
+            local on = not seg.item.when or seg.item.when()
+            key[#key + 1] = on and (seg.item.text and seg.item.text():gsub("%d", "0") or "+") or "-"
+        end
+    end
+    key = table.concat(key, "|") .. W .. "x" .. H .. "@" .. S
+    if key ~= layout_key then layout_key = key fit() end
+
+    reveal(now)
+    -- the pointer, against what was on screen a moment ago
+    hover = drag and { id = "timeline", timeline = true } or find_hit()
+    if hover and hover.menu and hover.row and mouse.moved then menu.at = hover.row end
+    if mouse then mouse.moved = false end
+    if hover and hover.timeline and not menu.open and mouse and state.duration then
+        thumb.time = timeline_time(mouse.x)
+        thumb.last = thumb.time
+    else thumb.time = nil end
+    if drag and mouse then
+        local t = timeline_time(mouse.x)
+        if math.abs(t - (state.time or 0)) > 0.02 then seek_to(t) end
+    end
+
+    out, hits = {}, {}
+    draw_line()
+    for _, piece in ipairs(pieces) do
+        piece.p:step(dt)
+        if piece.timeline then draw_timeline(dt) else draw_piece(piece, dt, now) end
+    end
+    draw_skip(dt, now)
+    draw_preview(dt)
+    draw_menu(dt)
+    draw_tip(dt, now)
+    draw_pulse(dt, now)
+    bind()
+
+    local data = table.concat(out, "\n")
+    if data ~= shown_data then
+        shown_data = data
+        if data == "" then overlay:remove() else
+            overlay.res_x, overlay.res_y, overlay.data = W, H, data
+            overlay:update()
+        end
+    end
+    if not moving and not drag and now > stay then ticker:kill() end
+end
+
+ticker = mp.add_periodic_timer(1 / 60, frame)
+ticker:kill()
+
+wake = function(seconds)
+    stay = math.max(stay, mp.get_time() + (seconds or 0.1))
+    if not ticker:is_enabled() then
+        last = mp.get_time() - 0.008
+        ticker:resume()
+    end
+end
+
+-- The clock and the timeline move on by themselves, a few times a second.
+mp.add_periodic_timer(0.25, function()
+    if ticker:is_enabled() or not C then return end
+    frame()
+end)
+
+-- Settings -------------------------------------------------------------------
+
+local conf = mp.command_native({ "expand-path", "~~/script-opts/expressive-osc.conf" })
+local conf_stamp
+local system = { font = nil, color = nil }
+
+local function apply_look()
+    C = color.palette(c.accent ~= "auto" and color.hex(c.accent) or system.color or accent.fallback)
+    draw.font = c.font ~= "auto" and c.font or system.font or mp.get_property("osd-font", "sans-serif")
+    layout_key = nil
+    wake()
+end
+
+local function read_accent()
+    accent.read(function(found, font)
+        system.color, system.font = found, font
+        apply_look()
+    end)
+end
+
+local function resize()
+    local w, h = mp.get_osd_size()
+    if not w or w < 1 then return end
+    W, H = w, h
+    HIDPI = state["display-hidpi-scale"] or 1
+    S = clamp(W / HIDPI / 1000, 1, 1.2) * HIDPI * c.size / 100
+    wake()
+end
+
+local function read_config()
+    local text = ""
+    local file = io.open(conf, "r")
+    if file then
+        text = file:read("*a")
+        file:close()
+    end
+    local errors
+    c, errors = config.parse(text)
+    for _, problem in ipairs(errors) do msg.warn(problem) end
+    if #errors > 0 then mp.osd_message("expressive-osc.conf\n" .. table.concat(errors, "\n"), 4 + 2 * #errors) end
+    close_menu()
+    build()
+    mp.set_property_native("user-data/expressive-osc/skip", next(c.skip) ~= nil)
+    resize()
+    apply_look()
+end
+
+local function check_files()
+    local info = utils.file_info(conf)
+    local now = info and info.mtime .. ":" .. info.size or "none"
+    if now ~= conf_stamp then
+        conf_stamp = now
+        read_config()
+    end
+    if accent.changed() then read_accent() end
+end
+
+function items.all_buttons(buttons)
+    for name in pairs(items.all) do if name:match("^button%-") then items.all[name] = nil end end
+    for name, button in pairs(buttons) do
+        local item = { tip = button.command, act = function() mp.command(button.command) end }
+        if draw.icons[button.label] then item.icon = button.label else item.text = function() return button.label end end
+        items.all[name] = item
+    end
+end
+
+items.setup(state, function(name) open_menu(name) end)
+
+-- Events ---------------------------------------------------------------------
+
+local function observe(name, kind, act)
+    mp.observe_property(name, kind, function(_, new)
+        state[name] = new
+        if act then act(new) end
+        if C then wake() end
+    end)
+end
+
+check_files()
+mp.add_periodic_timer(1, check_files)
+if mp.get_property("platform") == "windows" then read_accent() end
+
+for _, name in ipairs({ "fullscreen", "window-maximized", "shuffle" }) do observe(name, "bool") end
+for _, name in ipairs({ "loop-file", "loop-playlist" }) do observe(name, "string") end
+for _, name in ipairs({ "playlist", "track-list", "user-data/mpv-oped/section", "user-data/mpv/ytdl/json-subprocess-result" }) do observe(name, "native") end
+observe("playlist-pos", "number")
+observe("speed", "number")
+observe("duration", "number", update_chapters)
+observe("chapter-list", "native", update_chapters)
+observe("path", "string", function() items.file_changed() end)
+observe("osd-dimensions", "native", resize)
+observe("display-hidpi-scale", "number", resize)
+observe("display-fps", "number", function(fps)
+    ticker.timeout = 1 / clamp(fps or 60, 24, 240)
+end)
+
+local function update_title() state.title = mp.command_native({ "expand-text", mp.get_property("title", "${media-title}") }) end
+observe("media-title", "string", update_title)
+observe("title", "string", update_title)
+
+local loaded = false
+mp.observe_property("pause", "bool", function(_, paused)
+    local changed = state.pause ~= nil and state.pause ~= paused
+    state.pause = paused
+    if changed and loaded and not mp.get_property_bool("eof-reached") then fire_pulse(mp.get_time()) end
+    wake()
+end)
+
+mp.register_event("file-loaded", function()
+    loaded = true
+    head:set(0)
+    update_title()
+    flash = mp.get_time() + 1.5
+    wake(1.6)
+end)
+mp.register_event("end-file", function()
+    loaded = false
+    state.time = nil
+    skip.section, skip.x0 = nil, nil
+    skip.p:set(0)
+    close_menu()
+end)
+mp.register_event("shutdown", function() mp.del_property("user-data/expressive-osc") end)
+
+mp.observe_property("mouse-pos", "native", function(_, pos)
+    if not pos then return end
+    local inside = pos.hover or drag
+    -- mpv says 0, 0 before the pointer has ever been in the window
+    if inside and (mouse or pos.x ~= 0 or pos.y ~= 0) then
+        local moved = not mouse or mouse.x ~= pos.x or mouse.y ~= pos.y
+        mouse = { x = pos.x, y = pos.y, moved = moved }
+    else
+        mouse = nil
+    end
+    wake()
+end)
+
+mp.register_script_message("thumbfast-info", function(json)
+    local info = utils.parse_json(json)
+    if type(info) == "table" and info.width and info.width > 0 then thumb.info = info end
+end)
+
+mp.register_script_message("menu", function(name)
+    if items.menus[name or "menu"] then open_menu(name or "menu") end
+end)
