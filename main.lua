@@ -778,6 +778,8 @@ local function jump_text()
     return (n < 100 and ("%g"):format(math.floor(n * 100 + 0.5) / 100) or ("%d:%02d"):format(n / 60, n % 60))
 end
 
+local tab = {} -- the part of the card, for as long as it only moves
+
 -- The timeline and the card of the preview as one shape, with round inner corners between them.
 local function joined(card, x, y, w, h, solid)
     local top = timeline.zone == "top"
@@ -789,10 +791,13 @@ local function joined(card, x, y, w, h, solid)
     if solid and card.x - x >= 30 * S and x + w - card.x - card.w >= 30 * S then
         -- (not while they fade: two shapes would show where they overlap)
         -- away from the ends the long plate stays as it is, and only the small part on it is drawn anew
-        local f, inside = foot, near + (top and -4 or 4) * S
-        local x0, x1 = card.x, card.x + card.w
-        return draw.rect(x, y, w, h, 18 * S), draw.rounded({ { x0 - f - 1, inside, 0 }, { x0 - f - 1, near, 0 }, { x0, near, f },
-            { x0, tip, round }, { x1, tip, round }, { x1, near, f }, { x1 + f + 1, near, 0 }, { x1 + f + 1, inside, 0 } })
+        local f, inside, w1 = foot, near + (top and -4 or 4) * S, card.w
+        local key = ("%.2f %.2f %.2f %.2f %.2f"):format(near, tip, f, round, w1)
+        if key ~= tab.key then
+            tab.key, tab.path = key, draw.rounded({ { -f - 1, inside, 0 }, { -f - 1, near, 0 }, { 0, near, f }, { 0, tip, round },
+                { w1, tip, round }, { w1, near, f }, { w1 + f + 1, near, 0 }, { w1 + f + 1, inside, 0 } })
+        end
+        return draw.rect(x, y, w, h, 18 * S), tab.path
     end
     local p = { { x, far, 18 * S } }
     local function shoulder(at, side, first)
@@ -822,10 +827,10 @@ local function draw_timeline(dt, now)
     local card = thumb.card
     if card and card.joined then
         put(draw.shadow(draw.rect(x, y, w, h, 18 * S), a, 5 * S))
-        put(draw.shadow(draw.rect(card.x, card.y, card.w, card.h, 14 * S), a, 5 * S))
+        put(draw.shadow(draw.rect(0, card.y, card.w, card.h, 14 * S), a, 5 * S, card.x))
         local whole, part = joined(card, x, y, w, h, a == 1)
         put(draw.shape(whole, C.surface, a))
-        if part then put(draw.shape(part, C.surface, a)) end
+        if part then put(draw.shape(part, C.surface, a, nil, card.x)) end
     else plate(x, y, w, h, 18 * S, a) end
     local first_track = #out + 1
 
@@ -912,7 +917,7 @@ local function draw_timeline(dt, now)
 
     -- not where it would leave a crumb: next to the playhead, or at the round ends
     if at and not drag and math.abs(X(at) - hx) > gap + 6 * S and X(at) > left + 8 * S and X(at) < left + width - 8 * S then
-        put(draw.shape(draw.rect(X(at) - 1.5 * S, middle - 12 * S, 3 * S, 24 * S, 0), C.surface, a))
+        put(draw.shape(draw.rect(0, middle - 12 * S, 3 * S, 24 * S, 0), C.surface, a, nil, X(at) - 1.5 * S))
     end
     put(draw.shape(draw.rect(hx - thick / 2, middle - tall / 2, thick, tall, thick / 2), C.ink, a))
     if jumping and jump.a > 0 then
@@ -1246,9 +1251,9 @@ local function draw_preview()
     if not card then show_picture() return end
     local x, y, w, h = card.x, card.y, card.w, card.h
     if not card.joined then
-        local path = draw.standing(x, y, w, h, 14 * S * math.min(1, (card.up - 6) / 12), 14 * S)
-        put(draw.shadow(path, p, 5 * S))
-        put(draw.shape(path, C.surface, p))
+        local path = draw.standing(0, y, w, h, 14 * S * math.min(1, (card.up - 6) / 12), 14 * S)
+        put(draw.shadow(path, p, 5 * S, x))
+        put(draw.shape(path, C.surface, p, nil, x))
     end
     local a = card.joined and clamp((p - 0.6) / 0.4, 0, 1) or p
     local base = card.top and y + 14 * S or y + h - 14 * S

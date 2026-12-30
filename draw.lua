@@ -99,13 +99,14 @@ function draw.polygon(points)
     return table.concat(out, " ") .. " "
 end
 
-function draw.shape(path, fill, a, extra)
+-- x moves the path: mpv keeps the finished picture of one that only moves, and draws a changed one anew.
+function draw.shape(path, fill, a, extra, x)
     if path == "" or a <= 0.004 then return nil end
-    return ("{\\an7\\pos(0,0)\\bord0\\shad0\\1c%s\\1a%s%s\\p5}%s"):format(color.ass(fill), alpha(a), extra or "", path)
+    return ("{\\an7\\pos(%.2f,0)\\bord0\\shad0\\1c%s\\1a%s%s\\p5}%s"):format(x or 0, color.ass(fill), alpha(a), extra or "", path)
 end
 
-function draw.shadow(path, a, blur)
-    return draw.shape(path, { 0, 0, 0 }, a * 0.34, ("\\pos(0,%.1f)\\blur%.1f"):format(blur * 0.5, blur))
+function draw.shadow(path, a, blur, x)
+    return draw.shape(path, { 0, 0, 0 }, a * 0.34, ("\\blur%.1f"):format(blur), x)
 end
 
 -- Icons: outlines on a 24 grid, in the path language of SVG -------------------
