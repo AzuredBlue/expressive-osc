@@ -38,7 +38,7 @@ end
 
 local function frame()
     local now = mp.get_time()
-    local dt = math.min(0.034, now - last)
+    local dt = ui.steps(now - last, period)
     last, ui.moving = now, false
     local p = appear:step(dt)
     if appear.t == 0 and p <= appear.rest then return ui.clear() end

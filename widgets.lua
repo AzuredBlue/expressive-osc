@@ -16,12 +16,22 @@ local function clamp(x, a, b) return math.max(a, math.min(b, x)) end
 -- On two displays mpv may report the slower one. Its estimate while playing is more accurate.
 -- But that is an average: on another display it needs 15 s to forget the one before, and paused it never does.
 local shown, stale, measured
+local owed = 0
 function ui.period()
     local fps, estimate = mp.get_property_number("display-fps", 60), mp.get_property_number("estimated-display-fps")
-    if shown and fps ~= shown then stale, measured = estimate, nil end
+    if shown and fps ~= shown then stale, measured, owed = estimate, nil, 0 end
     shown = fps
     if not (stale and estimate and (estimate == stale or estimate < stale * 0.99)) then measured = estimate or measured end
     return 1 / clamp(measured and measured > fps * 1.1 and measured or fps, 24, 240)
+end
+
+-- Motion goes in whole refreshes of the screen, which is how it is seen. Then the same motion makes the same shapes every
+-- time, and mpv has them already. What a step leaves out is owed to the next ones.
+function ui.steps(dt, period)
+    owed = math.max(owed, -1) + dt / period
+    local n = math.max(1, math.floor(owed + 0.25))
+    owed = owed - n
+    return math.min(0.034, n * period)
 end
 
 -- mpv takes the layers at one moment of each refresh, and only its display thread knows when. That thread answers this
@@ -74,7 +84,7 @@ end
 
 -- When the first frame after a rest is due: on the same beat, if it is still known. And from when on it moves, so that it shows a step.
 function ui.first_frame(paused, period, due, now, last)
-    due = math.max(due, now)
+    due, owed = math.max(due, now), 0
     if not paused and phase and now - phase <= 10 then
         local off = (phase - need - AHEAD - due) % period
         if off < period - AHEAD then due = due + off end -- or there is just enough time left

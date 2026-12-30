@@ -1441,12 +1441,12 @@ end
 
 -- Pausing: a turning cookie melts into a calm rounded square. Playing: the square comes to life again.
 local pulse = {
-    m = spring(0, 380, 26), z = spring(1), q = spring(0, 420, 22), turn = spring(0, 180, 20), a = spring(0, 420, 36), stop = 0,
+    m = spring(0, 380, 26), z = spring(1), q = spring(0, 420, 22), turn = spring(0, 180, 20), a = spring(0, 420, 36), left = 0,
 }
 local BARS = { { { -13, -15 }, { -7, -15 }, { -7, 15 }, { -13, 15 } }, { { 7, -15 }, { 13, -15 }, { 13, 15 }, { 7, 15 } } }
 local PLAY = { { { -10, -16 }, { 3, -8 }, { 3, 8 }, { -10, 16 } }, { { 3, -8 }, { 16, 0 }, { 16, 0 }, { 3, 8 } } }
 
-local function fire_pulse(now)
+local function fire_pulse()
     if c["pulse-opacity"] == 0 then return end
     local paused = state.pause
     if pulse.a.x < 0.05 then
@@ -1458,11 +1458,12 @@ local function fire_pulse(now)
     else
         pulse.q.v = pulse.q.v + (paused and 2 or -2)
     end
-    pulse.paused, pulse.m.t, pulse.stop = paused, paused and 1 or 0, now + (paused and 0.56 or 0.42)
+    pulse.paused, pulse.m.t, pulse.left = paused, paused and 1 or 0, paused and 0.56 or 0.42
 end
 
-local function draw_pulse(dt, now)
-    local on, paused = now < pulse.stop, pulse.paused
+local function draw_pulse(dt)
+    pulse.left = pulse.left - dt
+    local on, paused = pulse.left > 0, pulse.paused
     if on then ui.moving = true elseif pulse.a.x <= 0.01 then return end
     -- pausing sinks back, playing blooms away
     pulse.a.t, pulse.z.t = on and 1 or 0, on and 1 or paused and 0.86 or 1.18
@@ -1600,7 +1601,7 @@ local kept = { at = 0 }
 local period, due = 1 / 60, 0
 local function frame()
     local now = mp.get_time()
-    local dt = clamp(now - last, 0.001, 0.034)
+    local dt = ui.steps(now - last, period)
     last = now
     if not C or W < 1 then return end
     ui.moving = false
@@ -1665,7 +1666,7 @@ local function frame()
     draw_volume(dt, now)
     draw_menu(dt)
     draw_tip(dt, now)
-    draw_pulse(dt, now)
+    draw_pulse(dt)
     bind()
 
     show(controls, 1, first_plate - 1)
@@ -1889,7 +1890,7 @@ mp.observe_property("pause", "bool", function(_, paused)
     local changed = state.pause ~= nil and state.pause ~= paused
     state.pause = paused
     if mp.get_time() < (seek.touched or -1) + 0.15 then changed = false end
-    if changed and loaded and not mp.get_property_bool("eof-reached") then fire_pulse(mp.get_time()) end
+    if changed and loaded and not mp.get_property_bool("eof-reached") then fire_pulse() end
     wake()
 end)
 
