@@ -51,3 +51,7 @@ To open a menu with a key, in `input.conf`:
 | `draw.lua` | shapes, icons, text |
 | `color.lua` | the shades of the accent |
 | `accent.lua` | the accent and font of the desktop |
+
+## License
+
+[MIT](LICENSE)
