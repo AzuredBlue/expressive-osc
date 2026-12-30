@@ -26,7 +26,12 @@ local moving = false -- whether anything moved in this frame
 local Spring = {}
 Spring.__index = Spring
 -- The defaults overshoot by 8%, like the title bar buttons of KDE Expressive.
-local function spring(x, k, d) return setmetatable({ x = x, t = x, v = 0, k = k or 375, d = d or 24 }, Spring) end
+-- `rest` is how near to its end a spring stops. One that counts in pixels stops at PX: nobody sees the
+-- rest of its way, and it took a third of all frames.
+local PX = 0.05
+local function spring(x, k, d, rest)
+    return setmetatable({ x = x, t = x, v = 0, k = k or 375, d = d or 24, rest = rest or 0.002 }, Spring)
+end
 function Spring:step(dt)
     if self.x == self.t and self.v == 0 then return self.x end
     local n = math.max(1, math.ceil(dt / 0.004))
@@ -35,7 +40,7 @@ function Spring:step(dt)
         self.v = self.v + (self.k * (self.t - self.x) - self.d * self.v) * h
         self.x = self.x + self.v * h
     end
-    if math.abs(self.v) < 0.02 and math.abs(self.t - self.x) < 0.002 then self.x, self.v = self.t, 0 else moving = true end
+    if math.abs(self.v) < 10 * self.rest and math.abs(self.t - self.x) < self.rest then self.x, self.v = self.t, 0 else moving = true end
     return self.x
 end
 function Spring:set(x) self.x, self.t, self.v = x, x, 0 end
@@ -55,7 +60,7 @@ local function new_segment(name, group, height)
     local item = items.all[name]
     local seg = {
         name = name, item = item, group = group, height = height, width = 0,
-        w = spring(0), l = spring(4), r = spring(4), scale = spring(1, 312, 28), turn = spring(0, 300, 30), tint = 0,
+        w = spring(0, nil, nil, PX), l = spring(4, nil, nil, PX), r = spring(4, nil, nil, PX), scale = spring(1, 312, 28), turn = spring(0, 300, 30), tint = 0,
     }
     seg.springs = { seg.w, seg.l, seg.r, seg.scale, seg.turn }
     return seg
@@ -292,7 +297,7 @@ mp.register_event("playback-restart", seek_done)
 
 -- Skip button ----------------------------------------------------------------
 
-local skip = { p = spring(0, 360, 28), w = spring(0), press = spring(1), round = spring(4), tint = spring(0, 500, 44), a = 0, since = 0 }
+local skip = { p = spring(0, 360, 28), w = spring(0), press = spring(1), round = spring(4, nil, nil, PX), tint = spring(0, 500, 44), a = 0, since = 0 }
 
 local function capital(text) return (text:gsub("^%l", string.upper)) end
 
@@ -327,13 +332,13 @@ local hits = {}            -- what can be clicked, the topmost last
 local hover, pressed       -- entries of hits
 local held, drag = false, false -- whether the button is down, and on the timeline
 local tip = { p = spring(0, 360, 32), since = 0 }
-local thumb = { p = spring(0, 300, 32), up = spring(0), info = nil }
+local thumb = { p = spring(0, 300, 32), up = spring(0, nil, nil, PX), info = nil }
 local head = spring(0, 520, 42)
-local jump = { step = 0, stop = 0, open = spring(0), w = spring(0), a = 0 } -- the seconds of a seek with keys, in the playhead
+local jump = { step = 0, stop = 0, open = spring(0), w = spring(0, nil, nil, PX), a = 0 } -- the seconds of a seek with keys, in the playhead
 local grab = spring(0)
 local wave = { phase = 0, front = 0, energy = 0 }
 local volume = { a = 0, p = spring(0), level = spring(0, 900, 52), stop = 0 }
-local menu = { h = spring(0, 330, 27), w = spring(0, 330, 27), x = spring(0, 330, 27), scroll = spring(0, 420, 40), query = "" }
+local menu = { h = spring(0, 330, 27, PX), w = spring(0, 330, 27, PX), x = spring(0, 330, 27, PX), scroll = spring(0, 420, 40), query = "" }
 
 local function menu_filter()
     menu.rows = {}
@@ -1306,7 +1311,7 @@ local function draw_menu(dt)
         local active = i == menu.at
         local first, last = i == 1, i == #menu.rows
         row.tint = row.tint or spring(active and 1 or 0, 500, 44)
-        row.round = row.round or spring((active or row.chosen) and 14 or 4, 500, 44)
+        row.round = row.round or spring((active or row.chosen) and 14 or 4, 500, 44, PX)
         row.tint.t, row.round.t = active and 1 or 0, (active or row.chosen) and 14 or 4
         local fill = color.mix(row.chosen and C.tone or C.box, row.chosen and C.press or C.hover, clamp(row.tint:step(dt), 0, 1))
         local round = row.round:step(dt)
