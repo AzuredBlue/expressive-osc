@@ -19,7 +19,8 @@ function draw.rect(x, y, w, h, l, r)
     local most = math.min(w, h) / 2
     l, r = clamp(l, 0, most), clamp(r, 0, most)
     -- Keep a bounded set of recent paths, even when the window is moving.
-    local slot = math.floor(x + y) % 512
+    -- Evenly spaced chapters must not share a slot: they would push each other out in every frame.
+    local slot = math.floor(x * 7 + y * 13 + w * 31 + h * 3) % 1024
     local prev = rects[slot]
     if prev and prev.x == x and prev.y == y and prev.w == w and prev.h == h and prev.l == l and prev.r == r then return prev.path end
     local x2, y2, a, b = x + w, y + h, l * K, r * K
@@ -207,6 +208,8 @@ local LINE = 1.3 -- height of a line against the size of the letters, before the
 local escaped, widths, count = {}, {}, 0
 
 local function escape(text)
+    -- Asking mpv waits for the player, which takes 10 ms and more while it seeks. Few texts need it.
+    if not text:find("^ ") and not text:find("[{\\%c\253-\255]") then return text end
     if not escaped[text] then
         escaped[text] = mp.command_native({ "escape-ass", (text:gsub("[\r\n]+", " ")) }) or text
     end
