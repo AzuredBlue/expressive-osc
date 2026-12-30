@@ -323,4 +323,58 @@ function draw.fit(text, size, weight, most)
     return fitted[key][1], fitted[key][2]
 end
 
+-- The text in lines of at most this width, the last one with an ellipsis if they are not enough.
+function draw.wrap(text, size, weight, most, count)
+    local lines, line = {}, ""
+    if draw.width(text, size, weight) <= most then return { text } end
+    for word, at in text:gmatch("(%S+)()") do
+        local longer = line == "" and word or line .. " " .. word
+        if line ~= "" and draw.width(longer, size, weight) > most then
+            lines[#lines + 1], longer = line, word
+            if #lines == count - 1 then
+                line = word .. text:sub(at)
+                break
+            end
+        end
+        line = longer
+    end
+    lines[#lines + 1] = line
+    for i, one in ipairs(lines) do lines[i] = draw.fit(one, size, weight, most) end
+    return lines
+end
+
+-- Pictures -------------------------------------------------------------------
+
+-- Row y of a picture, clear outside of the round corners. dy is how far it is from their middle.
+local function round_row(data, w, y, n, r, dy)
+    dy = math.max(0, dy)
+    local from, left, right, i = y * w * 4, "", "", 0
+    local function faded(column, share)
+        local b, g, red, a = data:byte(from + column * 4 + 1, from + column * 4 + 4)
+        return string.char(math.floor(b * share), math.floor(g * share), math.floor(red * share), math.floor(a * share))
+    end
+    while i < n do
+        local dx = math.max(0, r - i - 0.5)
+        local share = math.max(0, r - math.sqrt(dx * dx + dy * dy) + 0.5)
+        if share >= 1 then break end
+        left, right = left .. faded(i, share), faded(w - 1 - i, share) .. right
+        i = i + 1
+    end
+    return left .. data:sub(from + i * 4 + 1, from + (w - i) * 4) .. right
+end
+
+-- The pixels (bgra) of a picture with round corners, and their width: mpv keeps rows of a multiple of 16 pixels, and
+-- reads a file with others row by row, for every step the picture moves. So it gets clear pixels on the right.
+-- (Only a longer stride does not do: mpv then misses the last rows.)
+function draw.round(data, w, h, r)
+    r = math.min(r, w / 2, h / 2)
+    local n, wide = math.ceil(r), math.ceil(w / 16) * 16
+    local rows, gap = {}, ("\0"):rep((wide - w) * 4)
+    for y = 0, h - 1 do
+        rows[y + 1] = (y < n and round_row(data, w, y, n, r, r - y - 0.5) or y >= h - n and round_row(data, w, y, n, r, r - h + y + 0.5)
+            or data:sub(y * w * 4 + 1, (y + 1) * w * 4)) .. gap
+    end
+    return table.concat(rows), wide
+end
+
 return draw

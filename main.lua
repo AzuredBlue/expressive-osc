@@ -1029,24 +1029,6 @@ local function show_picture(time, x, y, room)
     end
 end
 
--- Row y of a picture, clear outside of the round corners. dy is how far it is from their middle.
-local function round_row(data, w, y, n, r, dy)
-    dy = math.max(0, dy)
-    local from, left, right, i = y * w * 4, "", "", 0
-    local function faded(column, share)
-        local b, g, red, a = data:byte(from + column * 4 + 1, from + column * 4 + 4)
-        return string.char(math.floor(b * share), math.floor(g * share), math.floor(red * share), math.floor(a * share))
-    end
-    while i < n do
-        local dx = math.max(0, r - i - 0.5)
-        local share = math.max(0, r - math.sqrt(dx * dx + dy * dy) + 0.5)
-        if share >= 1 then break end
-        left, right = left .. faded(i, share), faded(w - 1 - i, share) .. right
-        i = i + 1
-    end
-    return left .. data:sub(from + i * 4 + 1, from + (w - i) * 4) .. right
-end
-
 local function take_picture(json)
     local new = utils.parse_json(json)
     if not picture.time or type(new) ~= "table" or not new.width then return end
@@ -1062,19 +1044,10 @@ local function take_picture(json)
     if taken then taken:close() end
     if not data or #data ~= w * h * 4 then return end
     picture.scale = new.scale_factor or 1
-    local r = math.min(10 * S / picture.scale, w / 2, h / 2)
-    local n = math.ceil(r)
-    -- mpv keeps rows of a multiple of 16 pixels, and reads a file with others row by row, for every step the picture
-    -- moves. So it gets clear pixels on the right. (Only a longer stride does not do: mpv then misses the last rows.)
-    local wide = math.ceil(w / 16) * 16
-    local rows, gap = {}, ("\0"):rep((wide - w) * 4)
-    for y = 0, h - 1 do
-        rows[y + 1] = (y < n and round_row(data, w, y, n, r, r - y - 0.5) or y >= h - n and round_row(data, w, y, n, r, r - h + y + 0.5)
-            or data:sub(y * w * 4 + 1, (y + 1) * w * 4)) .. gap
-    end
+    local rounded, wide = draw.round(data, w, h, 10 * S / picture.scale)
     local ours = io.open(file, "wb")
     if not ours then return end
-    ours:write(table.concat(rows))
+    ours:write(rounded)
     ours:close()
     picture.old = false
     picture.file, picture.w, picture.h, picture.id, picture.at_x = file, wide, h, new.overlay_id, nil

@@ -46,7 +46,7 @@ To open a menu with a key, in `input.conf`:
 Two commands are enough to look like a part of these controls. Without them, or with other
 controls, `mp.commandv` returns nothing, so the script can show its own.
 
-A message in the top left corner, with an optional detail and time in seconds:
+A message in the top left corner, with an optional detail and time in seconds. Long ones get up to three lines:
 
 ```lua
 if not mp.commandv("script-message-to", "expressive_osc", "message", "Saved", "2/5", 2) then
@@ -72,7 +72,8 @@ For anything else, draw with the same shapes, colors and springs:
 
 ```lua
 local theme = mp.get_property_native("user-data/expressive-osc/ui")
-local ui = theme and loadfile(theme.dir .. "/ui.lua")(theme)
+if not theme or theme.version ~= 1 then return end -- other controls: draw your own
+local ui = loadfile(theme.dir .. "/ui.lua")(theme)
 
 ui.panel(function(put, theme, w, h, dt, progress, opacity)
     local S, C = theme.scale, theme.colors
@@ -88,7 +89,10 @@ end)
 - Keys and clicks are yours. Call `ui.capture(true)` on press and `ui.capture(false)` on release, and
   leave the keys alone while `ui.menu` is true.
 - What changes often can go to an eighth argument, `put_above`. If the function returns `true`, only that
-  is sent and the rest stays as it was.
+  is sent and the rest stays as it was. It replaces all that was in it before.
+- Pictures (`overlay-add`) lie above everything and cannot fade. `ui.draw.round(data, w, h, radius)` rounds the corners
+  of raw bgra pixels and returns them with their new width. Show them while `progress == 1`, `theme.top == theme.rest`
+  and not `ui.menu`, and take them away before `ui.close()` and in `ui.cleared`, a function of yours that runs at the end.
 
 ## Files
 
