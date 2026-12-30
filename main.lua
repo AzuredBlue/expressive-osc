@@ -1050,7 +1050,10 @@ local function draw_timeline(dt, now)
         end
     end
     if a == 1 and cover then out[base] = draw.shape(whole, C.surface, a, cover) end
-    for name, list in pairs(lists) do bars(name, table.concat(list)) end
+    -- in a fixed order, so that the same picture is the same text
+    for _, name in ipairs({ "track", "track_hot", "primary", "play_hot" }) do
+        if lists[name] then bars(name, table.concat(lists[name])) end
+    end
 
     -- Where the pointer is. Drawn later, with the card: then the long bars are only sent when they change themselves.
     -- Not where it would leave a crumb: next to the playhead, or at the round ends.
@@ -1608,8 +1611,8 @@ local function draw_line()
     put(draw.shape(draw.rect(0, 0, W, rim + tall, 0), C.surface, 1, nil, 0, y))
     -- what is ahead of an ending must not look as if it had been watched
     local fills = { primary = C.primary, ink = C.ink, track = C.track, hot = color.mix(C.track, C.track_hot, 0.5) }
-    for name, list in pairs(paths) do
-        if #list > 0 then put(draw.shape(table.concat(list), fills[name], 1, nil, 0, y + rim)) end
+    for _, name in ipairs({ "track", "hot", "primary", "ink" }) do
+        if #paths[name] > 0 then put(draw.shape(table.concat(paths[name]), fills[name], 1, nil, 0, y + rim)) end
     end
 end
 
