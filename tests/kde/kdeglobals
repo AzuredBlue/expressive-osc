@@ -1,0 +1,8 @@
+[Colors:Button]
+DecorationFocus=1,2,3
+
+[Colors:View]
+DecorationFocus=61,174,233
+
+[General]
+font=Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1

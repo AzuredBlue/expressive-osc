@@ -106,6 +106,7 @@ end)
 | `ui.lua` | messages and panels for other scripts |
 | `color.lua` | the shades of the accent |
 | `accent.lua` | the accent and font of the desktop |
+| `tests/` | runs all of it without a player: `luajit tests/run.lua` |
 
 ## License
 
