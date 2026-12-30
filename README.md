@@ -41,18 +41,54 @@ To open a menu with a key, in `input.conf`:
 
 `playlist`, `chapter`, `subtitles`, `audio`, `video` and `quality` work as well.
 
-## From another Lua script
+## From another script
 
-Check `local t = mp.get_property_native("user-data/expressive-osc/ui")` when showing UI.
-If `t` exists and `t.version == 1`, load `local ui = assert(loadfile(t.dir .. "/ui.lua"))(t)`
-once and reuse it. `ui.message("Playing", "2/5", 2)` replaces the previous message in place.
+Two commands are enough to look like a part of these controls. Without them, or with other
+controls, `mp.commandv` returns nothing, so the script can show its own.
 
-For a panel, pass `ui.panel(function(put, theme, w, h, dt, progress, opacity, put_above) ... end)`. What changes often can go to `put_above`: when the function returns `true`, only that is sent and the rest stays as it was.
-Use `theme.colors`, `theme.scale`, `put(ui.draw.text(...))` and the helpers in `widgets.lua`.
-Handle input in your script. Match your mouse sections with `ui.capture(false, { { x0=10, y0=60, x1=320, y1=400 } })`
-in screen pixels. Call `ui.capture(true)` on press and `ui.capture(false)` on release.
-Leave keys to an open `ui.menu`. Call `ui.redraw()` on changes and `ui.close()` to dismiss.
-Springs and theme changes redraw automatically.
+A message in the top left corner, with an optional detail and time in seconds:
+
+```lua
+if not mp.commandv("script-message-to", "expressive_osc", "message", "Saved", "2/5", 2) then
+    mp.osd_message("Saved 2/5")
+end
+```
+
+A menu with search, keyboard and mouse. `value` is the command to run, as text or as a list:
+
+```lua
+mp.commandv("script-message-to", "expressive_osc", "open-menu", utils.format_json({
+    title = "speeds",
+    items = {
+        { title = "Normal", hint = "1x", value = "set speed 1", active = true },
+        { title = "Fast", hint = "1.5x", value = { "script-message-to", mp.get_script_name(), "picked", "1.5" } },
+    },
+}))
+```
+
+### Your own panel
+
+For anything else, draw with the same shapes, colors and springs:
+
+```lua
+local theme = mp.get_property_native("user-data/expressive-osc/ui")
+local ui = theme and loadfile(theme.dir .. "/ui.lua")(theme)
+
+ui.panel(function(put, theme, w, h, dt, progress, opacity)
+    local S, C = theme.scale, theme.colors
+    local x, y = theme.left * S, theme.top * S
+    ui.capture(false, { { x0 = x, y0 = y, x1 = x + 240 * S, y1 = y + 60 * S } }) -- keeps the controls off this area
+    local a, clip = ui.grow(put, C, S, x, y, 240 * S, 60 * S, progress)
+    put(clip .. (ui.draw.text("Hello", x + 18 * S, y + 30 * S, 14 * S, C.ink, a, { an = 4 }) or ""))
+end)
+```
+
+- `ui.redraw()` draws again after a change, `ui.close()` closes. Springs and a new theme redraw by themselves.
+- `widgets.lua` has plates, rows, sliders and springs, `draw.lua` text, shapes and icons.
+- Keys and clicks are yours. Call `ui.capture(true)` on press and `ui.capture(false)` on release, and
+  leave the keys alone while `ui.menu` is true.
+- What changes often can go to an eighth argument, `put_above`. If the function returns `true`, only that
+  is sent and the rest stays as it was.
 
 ## Files
 

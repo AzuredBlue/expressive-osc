@@ -1437,7 +1437,12 @@ local function draw_menu(dt)
         local rx, rw = left + 6 * S, wide - 12 * S
         ui.row(visible and put, C, S, row, active, false, first, last, rx, ry, rw, inside, rows, dt)
         if visible then
-            local text = draw.fit(row.text, TEXT * S, 500, rw - (row.chosen and 48 or 24) * S)
+            local right = (row.chosen and 36 or 12) * S
+            if row.hint then
+                put(draw.text(row.hint, rx + rw - right, ry + 16 * S, 12 * S, C.dim, inside, { an = 6, extra = rows }))
+                right = right + draw.width(row.hint, 12 * S) + 12 * S
+            end
+            local text = draw.fit(row.text, TEXT * S, 500, rw - right - 12 * S)
             put(draw.text(text, rx + 12 * S, ry + 16 * S, TEXT * S, C.ink, inside, { an = 4, extra = rows }))
             if row.chosen then put(draw.icon("check", rx + rw - 18 * S, ry + 16 * S, 0.83 * S, 0, C.primary, inside, rows)) end
         end
@@ -1946,4 +1951,26 @@ mp.register_script_message("thumbfast-render", take_picture)
 
 mp.register_script_message("menu", function(name)
     if items.menus[name or "menu"] then open_menu(name or "menu") end
+end)
+
+-- For other scripts. One place shows the messages of all, so that they replace each other.
+local messages
+mp.register_script_message("message", function(text, detail, seconds)
+    if not text or text == "" or not C then return end
+    messages = messages or assert(loadfile(mp.get_script_directory() .. "/ui.lua"))(mp.get_property_native("user-data/expressive-osc/ui"))
+    messages.message(text, detail ~= "" and detail or nil, tonumber(seconds))
+end)
+
+mp.register_script_message("open-menu", function(json)
+    local wanted = utils.parse_json(json or "")
+    if type(wanted) ~= "table" or type(wanted.items) ~= "table" then return mp.msg.error("open-menu needs a title and items") end
+    local list = {}
+    for i, item in ipairs(wanted.items) do
+        list[i] = { text = tostring(item.title or ""), hint = item.hint and tostring(item.hint), chosen = item.active, act = function()
+            if type(item.value) == "table" then mp.commandv(unpack(item.value)) elseif item.value then mp.command(item.value) end
+        end }
+    end
+    local name = "script:" .. tostring(wanted.title)
+    items.menus[name] = function() return { name = tostring(wanted.title or ""), wide = true, list = list } end
+    open_menu(name, { x0 = W / 2, height = 32 }) -- in the middle, above the timeline
 end)
