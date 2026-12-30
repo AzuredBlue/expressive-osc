@@ -229,28 +229,35 @@ end
 local chapters = {} -- { from, to, title, kind }
 
 local KINDS = {
-    { "opening", "^op%f[%A]", " op$", "^opening", "^intro$", "^オープニング" },
-    { "ending", "^ed%f[%A]", " ed$", "^ending", "^outro$", "^エンディング" },
+    { "opening", "^op%f[%A]", " op$", "^opening", "^オープニング", loose = "^intro$" },
+    { "ending", "^ed%f[%A]", " ed$", "^ending", "^エンディング", loose = "^outro$" },
 }
 local function kind_of(title)
     title = title:lower()
     for _, names in ipairs(KINDS) do
         for i = 2, #names do if title:find(names[i]) then return names[1] end end
+        if title:find(names.loose) then return names[1], true end
     end
 end
 
 local function update_chapters()
     chapters = {}
+    local sure = {}
     local list, duration = state["chapter-list"] or {}, state.duration
     if not duration then return end
     if not list[1] or list[1].time > 0.5 then chapters[1] = { from = 0, title = "" } end
     for i, chapter in ipairs(list) do
         local title = chapter.title or ""
         if chapter.time < duration then
-            chapters[#chapters + 1] = { from = math.max(0, chapter.time), title = title ~= "" and title or "Chapter " .. i, kind = kind_of(title) }
+            local kind, loose = kind_of(title)
+            if kind and not loose then sure[kind] = true end
+            chapters[#chapters + 1] = { from = math.max(0, chapter.time), title = title ~= "" and title or "Chapter " .. i, kind = kind, loose = loose }
         end
     end
-    for i, chapter in ipairs(chapters) do chapter.to = chapters[i + 1] and chapters[i + 1].from or duration end
+    for i, chapter in ipairs(chapters) do
+        chapter.to = chapters[i + 1] and chapters[i + 1].from or duration
+        if chapter.loose and sure[chapter.kind] then chapter.kind = nil end -- an intro before the opening is only a scene
+    end
 end
 
 local function chapter_at(t)
