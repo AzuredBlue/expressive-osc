@@ -542,8 +542,9 @@ local function layer(z)
     return { data = "", z = z }
 end
 
--- A moving wave should not invalidate the buttons, shadows or menu.
-local controls, track, cards = layer(50), layer(51), layer(52)
+-- Sending a layer costs by its length, so what moves alone has one of its own: the preview and
+-- its plate move without the buttons, a wave without both.
+local controls, plates, track, cards = layer(50), layer(51), layer(52), layer(53)
 local out = {}
 local function put(event) if event then out[#out + 1] = event end end
 
@@ -554,9 +555,12 @@ local function add(piece) filled = filled + 1 batch[filled] = piece end
 local function send(...)
     add("raw no-osd")
     for i = 1, select("#", ...) do
-        add(" `\1")
-        add((select(i, ...)))
-        add("\1`")
+        -- mpv looks for the end of the second kind of quote 20 times slower
+        local text = tostring((select(i, ...)))
+        local plain = not text:find("'", 1, true)
+        add(plain and " '" or " `\1")
+        add(text)
+        add(plain and "'" or "\1`")
     end
     add(";")
 end
@@ -1527,6 +1531,7 @@ local function frame()
         if not piece.timeline then draw_piece(piece, dt, now) end
     end
     layout_preview(dt)
+    local first_plate = #out + 1
     local first_track = timeline and draw_timeline(dt, now) or #out + 1
     local first_card = #out + 1
     draw_skip(dt, now)
@@ -1537,7 +1542,8 @@ local function frame()
     draw_pulse(dt, now)
     bind()
 
-    show(controls, 1, first_track - 1)
+    show(controls, 1, first_plate - 1)
+    show(plates, first_plate, first_track - 1)
     show(track, first_track, first_card - 1)
     show(cards, first_card, #out)
     flush()
