@@ -489,10 +489,23 @@ end
 
 -- Drawing --------------------------------------------------------------------
 
-local overlay = mp.create_osd_overlay("ass-events")
-overlay.z = 50
+local function layer(z)
+    local overlay = mp.create_osd_overlay("ass-events")
+    overlay.z = z
+    return overlay
+end
+
+-- A moving wave should not invalidate the buttons, shadows or menu.
+local controls, track, cards = layer(50), layer(51), layer(52)
 local out = {}
 local function put(event) if event then out[#out + 1] = event end end
+
+local function show(overlay, first, last)
+    local data = table.concat(out, "\n", first, last)
+    if data == overlay.data and W == overlay.res_x and H == overlay.res_y then return end
+    overlay.res_x, overlay.res_y, overlay.data = W, H, data
+    if data == "" then overlay:remove() else overlay:update() end
+end
 
 local function plate(x, y, w, h, r, a, fill)
     local path = draw.rect(x, y, w, h, r)
@@ -659,6 +672,7 @@ local function draw_timeline(dt)
     if a <= 0.004 or not duration or duration <= 0 then return end
     y = y + (1 - a) * (timeline.zone == "top" and -12 or 12) * S
     plate(x, y, w, h, 18 * S, a)
+    local first_track = #out + 1
 
     local middle, open, left, width = y + h / 2, lerp(0.3, 1, a), 24 * S, W - 48 * S
     local function X(t) return left + width * clamp(t / duration, 0, 1) end
@@ -731,6 +745,7 @@ local function draw_timeline(dt)
         -- so does the bottom edge of the screen
         if timeline.zone == "bottom" then add_hit(0, H - 10 * S, W, H, { id = "timeline", timeline = true }) end
     end
+    return first_track
 end
 
 local thumb_shown
@@ -1004,7 +1019,7 @@ end
 
 -- Frame ----------------------------------------------------------------------
 
-local last, shown_data = 0, nil
+local last = 0
 local stay = 0 -- keep drawing until then
 local flash = 0 -- the title shows until then
 local layout_key
@@ -1092,8 +1107,10 @@ local function frame()
     draw_line()
     for _, piece in ipairs(pieces) do
         piece.p:step(dt)
-        if piece.timeline then draw_timeline(dt) else draw_piece(piece, dt, now) end
+        if not piece.timeline then draw_piece(piece, dt, now) end
     end
+    local first_track = timeline and draw_timeline(dt) or #out + 1
+    local first_card = #out + 1
     draw_skip(dt, now)
     draw_preview(dt)
     draw_menu(dt)
@@ -1101,14 +1118,9 @@ local function frame()
     draw_pulse(dt, now)
     bind()
 
-    local data = table.concat(out, "\n")
-    if data ~= shown_data then
-        shown_data = data
-        if data == "" then overlay:remove() else
-            overlay.res_x, overlay.res_y, overlay.data = W, H, data
-            overlay:update()
-        end
-    end
+    show(controls, 1, first_track - 1)
+    show(track, first_track, first_card - 1)
+    show(cards, first_card, #out)
     if not moving and not drag and now > stay then ticker:kill()
     elseif not ticker:is_enabled() then ticker:resume() end -- something began to move in between
 end
