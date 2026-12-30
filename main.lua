@@ -583,7 +583,7 @@ end
 
 local function plate(x, y, w, h, l, a, fill, r)
     local path = draw.rect(x, y, w, h, l, r)
-    put(draw.shadow(path, a, 5 * S))
+    put(draw.shadow(path, a, 5 * S, nil, draw.hole(x, y, w, h, math.min(math.max(l, r or l), w / 2, h / 2))))
     put(draw.shape(path, fill or C.surface, a))
 end
 
@@ -702,7 +702,7 @@ local function draw_piece(piece, dt, now)
         -- the plate keeps the shape of the button in its corner, also when that is pressed
         local corner = piece.side == "right" and list[1].l.x or list[#list].r.x
         local path = draw.edge(x, x + w, y + h, (corner + 6) * S, 16 * S, piece.side == "left", piece.side == "right", W)
-        put(draw.shadow(path, a, 5 * S))
+        put(draw.shadow(path, a, 5 * S, nil, draw.hole(x, 0, w, y + h, (corner + 6) * S)))
         put(draw.shape(path, C.surface, a))
         draw_segments(list, x + 6 * S, y + 6 * S, dt, a, now)
     else
@@ -756,6 +756,9 @@ end
 
 local function smooth(x) x = clamp(x, 0, 1) return x * x * (3 - 2 * x) end
 
+jump.alarm = mp.add_timeout(1, function() wake(0.13) end) -- when the hint leaves, and the timeline after it
+jump.alarm:kill()
+
 -- A key moved the video: for a moment the playhead holds by how much, on the timeline alone.
 local function seeked(step)
     local now, time = mp.get_time(), state.time or 0
@@ -770,6 +773,9 @@ local function seeked(step)
     end
     jump.step = clamp(jump.step, -jump.back, jump.ahead)
     jump.stop = now + c["seek-hint-time"]
+    jump.alarm:kill() -- nothing may move until then, and nothing is drawn
+    jump.alarm.timeout = c["seek-hint-time"]
+    jump.alarm:resume()
     if timeline and timeline.p.x <= 0.004 then head:set(time) end -- it was hidden, and stood somewhere else
     wake()
 end
@@ -826,13 +832,19 @@ local function draw_timeline(dt, now)
     if a <= 0.004 or not duration or duration <= 0 then return end
     y = y + (1 - a) * (timeline.zone == "top" and -12 or 12) * S
     local card = thumb.card
+    local whole, base -- the plate, and where it stands in the list
     if card and card.joined then
-        put(draw.shadow(draw.rect(x, y, w, h, 18 * S), a, 5 * S))
-        put(draw.shadow(draw.rect(0, card.y, card.w, card.h, 14 * S), a, 5 * S, card.x))
-        local whole, part = joined(card, x, y, w, h, a == 1)
+        put(draw.shadow(draw.rect(x, y, w, h, 18 * S), a, 5 * S, nil, draw.hole(x, y, w, h, 18 * S)))
+        put(draw.shadow(draw.rect(0, card.y, card.w, card.h, 14 * S), a, 5 * S, card.x, draw.hole(card.x, card.y, card.w, card.h, 14 * S)))
+        local part
+        whole, part = joined(card, x, y, w, h, a == 1)
         put(draw.shape(whole, C.surface, a))
+        base = #out
         if part then put(draw.shape(part, C.surface, a, nil, card.x)) end
-    else plate(x, y, w, h, 18 * S, a) end
+    else
+        plate(x, y, w, h, 18 * S, a)
+        whole, base = draw.rect(x, y, w, h, 18 * S), #out
+    end
     local first_track = #out + 1
 
     local middle, open, left, width = y + h / 2, lerp(0.3, 1, a), 22 * S, W - 44 * S
@@ -840,7 +852,10 @@ local function draw_timeline(dt, now)
     local time = state.time or 0
     head.t = time
     head.k, head.d = jump.step ~= 0 and 375 or 520, jump.step ~= 0 and 39 or 42
-    if drag or jump.step == 0 and math.abs(head.t - head.x) < 1.5 then head:set(time) else head:step(dt) end
+    local pixel = duration / width
+    if drag or jump.step == 0 and math.abs(head.t - head.x) < 1.5 then head:set(time)
+    elseif math.abs(head.t - head.x) < pixel / 4 and math.abs(head.v) < 10 * pixel then head:set(time) -- it goes on with the video
+    else head:step(dt) end
     grab.t = drag and now - seek.started > 0.12 and 1 or 0 -- not for a click
     if drag and grab.t == 0 then moving = true end
     grab:step(dt)
@@ -891,6 +906,10 @@ local function draw_timeline(dt, now)
     local segs = timeline.parts
     local at = thumb.time
     local paths = { track = {}, track_hot = {}, primary = {}, play_hot = {} }
+    local longest, cover = 0, nil
+    local function covers(x0, w0, top, sh, round)
+        if w0 > longest then longest, cover = w0, draw.hole(x0, top, w0, sh, round) end
+    end
     for i, seg in ipairs(segs) do
         local swell = timeline.swell[i]
         if not swell then swell = spring(0) timeline.swell[i] = swell end
@@ -907,13 +926,16 @@ local function draw_timeline(dt, now)
             local list = seg.hot and paths.play_hot or paths.primary
             local r = stop < x1 and cut or rr
             list[#list + 1] = waving and wavy(x0, top, stop - x0, sh, rl, r, lift) or draw.rect(x0, top, stop - x0, sh, rl, r)
+            if not waving then covers(x0, stop - x0, top, sh, math.max(rl, r)) end
         end
         if x1 > hx + gap + (x0 < hx and 6 * S or 0) then -- no crumbs next to the playhead
             local start = math.max(x0, hx + gap)
             local list = seg.hot and paths.track_hot or paths.track
             list[#list + 1] = draw.rect(start, top, x1 - start, sh, start > x0 and cut or rl, rr)
+            covers(start, x1 - start, top, sh, math.max(rl, rr, cut))
         end
     end
+    if a == 1 and cover then out[base] = draw.shape(whole, C.surface, a, cover) end
     for name, list in pairs(paths) do put(draw.shape(table.concat(list), C[name], a)) end
 
     -- not where it would leave a crumb: next to the playhead, or at the round ends
@@ -1239,7 +1261,8 @@ local function layout_preview(dt)
     if skip.shown then avoid(skip.x0, skip.y0, W) end
     thumb.up.t = (line_y - highest) / S
     if p < 0.1 then thumb.up:set(thumb.up.t) end
-    card.up = math.max(0, thumb.up:step(dt))
+    card.up = thumb.up:step(dt)
+    if card.up <= 0 and thumb.up.t == 0 then thumb.up:set(0) card.up = 0 end -- it lands on the timeline, and does not swing on below
     card.joined = card.up < 6
     if card.joined then card.h = card.full * p else card.h = card.full end
     card.y = line_y - card.up * S - card.h
@@ -1253,7 +1276,7 @@ local function draw_preview()
     local x, y, w, h = card.x, card.y, card.w, card.h
     if not card.joined then
         local path = draw.standing(0, y, w, h, 14 * S * math.min(1, (card.up - 6) / 12), 14 * S)
-        put(draw.shadow(path, p, 5 * S, x))
+        put(draw.shadow(path, p, 5 * S, x, draw.hole(x, y, w, h, 14 * S)))
         put(draw.shape(path, C.surface, p, nil, x))
     end
     local a = card.joined and clamp((p - 0.6) / 0.4, 0, 1) or p

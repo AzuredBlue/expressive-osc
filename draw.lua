@@ -105,8 +105,19 @@ function draw.shape(path, fill, a, extra, x)
     return ("{\\an7\\pos(%.2f,0)\\bord0\\shad0\\1c%s\\1a%s%s\\p5}%s"):format(x or 0, color.ass(fill), alpha(a), extra or "", path)
 end
 
-function draw.shadow(path, a, blur, x)
-    return draw.shape(path, { 0, 0, 0 }, a * 0.34, ("\\blur%.1f"):format(blur), x)
+-- Leaves out what lies under something solid with corners of r. mpv sends every pixel of every layer to the
+-- graphics card again for each picture, also the ones that nobody can see.
+function draw.hole(x, y, w, h, r)
+    -- between the round ends, or as far into the corners as a rectangle fits
+    local wide = (w - 2 * r) * h > (w - 0.6 * r) * (h - 0.6 * r)
+    local dx, dy = wide and r or 0.3 * r, wide and 0 or 0.3 * r
+    local x0, y0, x1, y1 = math.ceil(x + dx + 1), math.ceil(y + dy + 1), math.floor(x + w - dx - 1), math.floor(y + h - dy - 1)
+    -- a small hole costs more, in four pieces instead of one, than it saves
+    return x1 > x0 and y1 > y0 and (x1 - x0) * (y1 - y0) > 8000 and ("\\iclip(%d,%d,%d,%d)"):format(x0, y0, x1, y1) or ""
+end
+
+function draw.shadow(path, a, blur, x, hole)
+    return draw.shape(path, { 0, 0, 0 }, a * 0.34, ("\\blur%.1f%s"):format(blur, a == 1 and hole or ""), x)
 end
 
 -- Icons: outlines on a 24 grid, in the path language of SVG -------------------
