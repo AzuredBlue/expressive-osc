@@ -405,7 +405,7 @@ local function open_menu(name, seg)
     close_menu()
     local x = seg and seg.x0 or W / 2
     if menu.h.x < 4 then
-        menu.w:set(seg and seg.x1 - seg.x0 or 40 * S)
+        menu.w:set(seg and seg.x1 and seg.x1 - seg.x0 or 40 * S)
         menu.h:set(0)
         menu.x:set(x)
     end
