@@ -891,7 +891,7 @@ local function fading(card, x, y, w, h, away, a)
         return
     end
     put(draw.shape(plate, C.surface, a, band(-9999, -4 * S, x0, x1), 0, away))
-    local key = ("%.2f %.2f"):format(card.w, S)
+    local key = ("%.2f %.2f %s"):format(card.w, S, timeline.zone)
     if key ~= feet.whole then
         local v = top and 1 or -1
         feet.whole, feet.skirt = key, draw.rounded({ { -60 * S, 0, 0 }, { 0, 0, foot }, { 0, v * 40 * S, 0 }, { card.w, v * 40 * S, 0 },
@@ -1268,7 +1268,7 @@ local function draw_volume(dt, now)
     for _, part in ipairs(parts) do
         if level >= part[3] then head_at = lerp(part[1], part[2], (math.min(level, part[4]) - part[3]) / (part[4] - part[3])) end
     end
-    head_at = quarter(head_at, volume.level.x ~= volume.level.t)
+    head_at = quarter(head_at * S, volume.level.x ~= volume.level.t) / S
     ui.slider(put, C, S, x + (vertical and 0 or 42 * S), y + (vertical and 42 * S or 0), length, head_at,
         volume.drag, a, vertical, parts, state.mute)
 

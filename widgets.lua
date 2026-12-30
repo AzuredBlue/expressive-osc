@@ -21,7 +21,10 @@ function ui.period()
     local fps, estimate = mp.get_property_number("display-fps", 60), mp.get_property_number("estimated-display-fps")
     if shown and fps ~= shown then stale, measured, owed = estimate, nil, 0 end
     shown = fps
-    if not (stale and estimate and (estimate == stale or estimate < stale * 0.99)) then measured = estimate or measured end
+    if stale and estimate and (estimate == stale or estimate < stale * 0.99) then
+        measured = nil
+        if estimate < fps * 1.1 then stale = nil end -- it has arrived
+    else measured = estimate or measured end
     return 1 / clamp(measured and measured > fps * 1.1 and measured or fps, 24, 240)
 end
 
@@ -148,7 +151,9 @@ end
 -- The menu becomes solid before its contents appear. `tall` and `wide` are how large it gets, `most` how large it ever is.
 function ui.surface(put, C, S, x, y, w, h, tall, wide, most)
     local a, r = clamp(h / (50 * S), 0, 1), 20 * S
-    if wide and (w ~= wide or h ~= tall) and w >= 2 * r and h >= 2 * r then growing(put, S, x, y, w, h, wide, most or tall, r, a, C.surface)
+    most = most or tall
+    if wide and (w ~= wide or h ~= tall) and w >= 2 * r and h >= 2 * r and w <= 2 * (wide - r) and h <= 2 * (most - r) then
+        growing(put, S, x, y, w, h, wide, most, r, a, C.surface)
     else ui.plate(put, S, x, y, w, h, r, a, C.surface) end
     return clamp(h / tall * 1.6 - 0.6, 0, 1) * a
 end
