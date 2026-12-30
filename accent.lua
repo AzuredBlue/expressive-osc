@@ -33,7 +33,8 @@ function accent.read(callback)
     if windows then
         mp.command_native_async({
             name = "subprocess", playback_only = false, capture_stdout = true, capture_stderr = true,
-            args = { "reg", "query", "HKCU\\Software\\Microsoft\\Windows\\DWM", "/v", "AccentColor" },
+            -- by its full path: Windows looks into the current folder first, which may be that of a video
+            args = { (os.getenv("SystemRoot") or "C:\\Windows") .. "\\System32\\reg.exe", "query", "HKCU\\Software\\Microsoft\\Windows\\DWM", "/v", "AccentColor" },
         }, function(_, result)
             local b, g, r = (result and result.stdout or ""):match("0x%x%x(%x%x)(%x%x)(%x%x)")
             callback(r and { tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255 }, "Segoe UI")
