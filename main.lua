@@ -1551,8 +1551,6 @@ local function reveal(now)
     for _, piece in ipairs(pieces) do
         local distance = near[(piece.zone == "bottom" or piece.timeline) and piece.zone or piece] or math.huge
         local inside = distance < limit * (piece.near and 1.5 or 1)
-        -- the title would push the panel away from under the pointer
-        if on_panel and piece.zone == "top" then inside = piece.near end
         if piece.near then piece.near = inside
         elseif inside then
             piece.since = piece.since or now -- a quick pass does not count
@@ -1572,7 +1570,8 @@ local function reveal(now)
         end
         corner = corner or piece.corner and piece.p.t == 1
     end
-    if corner ~= covered then
+    -- a panel does not move back into the corner from under the pointer
+    if corner ~= covered and (corner or not on_panel) then
         covered = corner
         publish()
     end
