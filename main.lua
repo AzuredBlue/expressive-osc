@@ -53,7 +53,7 @@ local last_row = false -- whether the timeline is below the buttons
 -- The first of these goes first when the window is too narrow.
 local DROP = {
     "button", "loop-playlist", "loop-file", "shuffle", "duration", "chapter", "video", "quality", "remaining", "playlist",
-    "audio", "menu", "previous", "elapsed", "next", "subtitles", "fullscreen",
+    "audio", "menu", "previous", "elapsed", "next", "subtitles", "fullscreen", "play",
 }
 local TEXT = 13
 
@@ -71,7 +71,8 @@ local function icon_of(item) return value(item.icon) end
 
 local function set_width(seg)
     local item, text = seg.item, seg.item.text and seg.item.text() or ""
-    if item.title then
+    if item.play then seg.width = 48
+    elseif item.title then
         local count = draw.width(item.count(), TEXT * S, 600) / S
         seg.width = draw.width(text, TEXT * S, 600) / S + (count > 0 and count + 32 or 16)
     elseif text ~= "" then
@@ -588,6 +589,15 @@ local function plate(x, y, w, h, l, a, fill, r)
     put(draw.shape(path, fill or C.surface, a))
 end
 
+-- The two bars of the pause sign, which are also the two halves of the play sign. f goes from 0, bars, to 1.
+local function play_sign(cx, cy, s, f)
+    local function at(x, y, r) return { cx + x * s, cy + y * s, r * s } end
+    local function half(x0, x1, y0, y1, r0, r1) return draw.rounded({ at(x0, -y0, r0), at(x1, -y1, r1), at(x1, y1, r1), at(x0, y0, r0) }) end
+    local f1 = clamp(f, 0, 1)
+    return half(lerp(-5.5, -5, f), lerp(-1.8, 1, f), lerp(6.5, 7, f), lerp(6.5, 3.6, f), 1.4, lerp(1.4, 0.01, f1))
+        .. half(lerp(1.8, 0.7, f), lerp(5.5, 7, f), lerp(6.5, 3.77, f), lerp(6.5, 0.9, f), lerp(1.4, 0.01, f1), lerp(1.4, 0.8, f1))
+end
+
 local function draw_segments(list, x, y, dt, a, now)
     local down
     for _, seg in ipairs(list) do if pressed and pressed.seg == seg and same(hover, pressed) or (seg.kick or 0) > now then down = seg end end
@@ -606,6 +616,14 @@ local function draw_segments(list, x, y, dt, a, now)
         local inner = down == seg and 8 or (over or on or open) and full or 4
         local outer = down == seg and 8 or full
         seg.l.t, seg.r.t = seg.first and outer or inner, seg.last and outer or inner
+        if item.play then
+            local paused = state.pause
+            if seek.paused ~= nil then paused = seek.paused end -- not for the pause while dragging
+            seg.fold = seg.fold or spring(paused and 1 or 0, nil, nil, 0.01)
+            seg.fold.t = paused and 1 or 0
+            seg.fold:step(dt)
+            if paused and down ~= seg then seg.l.t, seg.r.t = 10, 10 end -- round while it plays, calm when it does not
+        end
         seg.scale.t = down == seg and 0.9 or over and 1.12 or 1
         seg.turn.t = item.danger and over and math.pi / 2 or 0
         for _, s in ipairs(seg.springs) do s:step(dt) end
@@ -624,13 +642,14 @@ local function draw_segments(list, x, y, dt, a, now)
             local t = math.min(1, seg.tint)
             fill, ink = color.mix(C.box, C.hover, t), color.mix(C.dim, C.ink, t)
         end
-        if open then fill, ink = C.primary, C.on_primary
+        if open or item.play then fill, ink = item.play and color.mix(C.primary, C.ink, 0.45 * math.min(1, seg.tint)) or C.primary, C.on_primary
         elseif item.danger then fill, ink = color.mix(C.tone, C.danger, math.min(1, seg.tint)), color.mix(C.ink, C.surface, math.min(1, seg.tint)) end
         if not item.title or open or seg.tint > 0 then put(draw.shape(draw.rect(x, y, sw, sh, seg.l.x * S, seg.r.x * S), fill, a)) end
 
         local icon, text = icon_of(item), item.text and item.text() or ""
         local cx, cy = x + sw / 2, y + sh / 2
-        if item.title then
+        if item.play then put(draw.shape(play_sign(cx, cy, S * (1 + (seg.scale.x - 1) * 0.6), seg.fold.x), ink, a))
+        elseif item.title then
             local count, left = item.count(), x + 8 * S
             if count ~= "" then
                 left = left + 4 * S
@@ -682,7 +701,10 @@ local function segment_hits(piece, list, x, y, w, h)
             seg.act = seg.act or function()
                 if seg.item.menu then open_menu(seg.item.menu == true and seg.name or seg.item.menu, seg) else
                     close_menu()
-                    seg.item.act()
+                    if seg.item.play then
+                        if mp.get_property_bool("eof-reached") then seek_to(0) end
+                        set_pause(not state.pause) -- without the sign in the middle: the button shows it
+                    else seg.item.act() end
                 end
             end
             add_hit(x0, top and 0 or y, x1, y + h, { id = seg.name, seg = seg, act = seg.act })
@@ -1043,7 +1065,11 @@ local function take_picture(json)
     local from, file, w, h = new.thumbnail .. ".bgra", new.thumbnail .. ".round", new.width, new.height
     local info = utils.file_info(from)
     if not info or info.size ~= w * h * 4 then return end
-    local taken = io.open(from, "rb")
+    -- Ours from here on: thumbfast makes a new file for the next one. Moved and not written anew, because others may
+    -- have put a link at that name in /tmp. Windows does not rename over a file.
+    os.remove(file)
+    if not os.rename(from, file) then return end
+    local taken = io.open(file, "rb")
     local data = taken and taken:read("*a")
     if taken then taken:close() end
     if not data or #data ~= w * h * 4 then return end

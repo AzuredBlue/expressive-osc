@@ -171,7 +171,7 @@ items.menus.menu = function()
     add("Key bindings", function() run("script-binding", "select/select-binding") end)
     local function show(path)
         local platform = mp.get_property("platform")
-        run("run", platform == "windows" and "explorer" or platform == "darwin" and "open" or "xdg-open", path)
+        run("run", platform == "windows" and (os.getenv("SystemRoot") or "C:\\Windows") .. "\\explorer.exe" or platform == "darwin" and "open" or "xdg-open", path)
     end
     if folder.directory then add("Open the folder", function() show(folder.directory) end) end
     add("Edit these controls", function() show(mp.command_native({ "expand-path", "~~/script-opts/expressive-osc.conf" })) end)
@@ -209,6 +209,8 @@ function items.setup(shared, open)
                 local at, all = position()
                 return all > 1 and at .. "/" .. all or ""
             end },
+        -- Drawn by main.lua, because its bars fold into the triangle.
+        play = { play = true },
         elapsed = { info = true, text = function() return items.time(state.time or 0) end },
         -- A click swaps what is left for the full length, and back.
         remaining = length(false),

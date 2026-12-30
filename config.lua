@@ -5,10 +5,10 @@ local config = {}
 
 config.PLACES = { "top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right" }
 config.WORDS = {
-    "title", "chapter", "elapsed", "remaining", "duration", "previous", "playlist", "next", "subtitles", "audio",
+    "play", "title", "chapter", "elapsed", "remaining", "duration", "previous", "playlist", "next", "subtitles", "audio",
     "video", "quality", "fullscreen", "menu", "shuffle", "loop-file", "loop-playlist", "minimize", "maximize", "close",
 }
-local ALIAS = { prev = "previous", subs = "subtitles", subtitle = "subtitles", time = "elapsed", max = "maximize", min = "minimize" }
+local ALIAS = { pause = "play", ["play-pause"] = "play", prev = "previous", subs = "subtitles", subtitle = "subtitles", time = "elapsed", max = "maximize", min = "minimize" }
 local LISTS = {
     ["timeline-shows"] = { "chapters", "opening", "ending", "thumbnail" },
     ["skip"] = { "opening", "ending" },
@@ -30,7 +30,7 @@ local function defaults()
         ["top-left"] = { { "previous", "next" }, { "title" } },
         ["top-center"] = {},
         ["top-right"] = { { "minimize", "maximize", "close" } },
-        ["bottom-left"] = { { "elapsed", "duration" } },
+        ["bottom-left"] = { { "play" }, { "elapsed", "duration" } },
         ["bottom-center"] = {},
         ["bottom-right"] = { { "subtitles", "audio", "video", "quality" }, { "fullscreen" } },
         ["timeline-shows"] = { chapters = true, opening = true, ending = true, thumbnail = true },
