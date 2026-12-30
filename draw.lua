@@ -202,7 +202,7 @@ end
 -- Text -----------------------------------------------------------------------
 
 draw.font = "sans-serif"
-local LINE = 1.3 -- height of a line against the size of the letters, for most fonts
+local LINE = 1.3 -- height of a line against the size of the letters, before the font is measured
 
 local escaped, widths, count = {}, {}, 0
 
@@ -213,30 +213,51 @@ local function escape(text)
     return escaped[text]
 end
 
-local function style(size, weight) return ("\\fn%s\\fs%.2f\\b%d\\bord0\\shad0"):format(draw.font, size * LINE, weight or 500) end
+local probe
+local function bounds_of(data)
+    local w, h = mp.get_osd_size()
+    if not w or w < 1 then return end
+    probe = probe or mp.create_osd_overlay("ass-events")
+    probe.hidden, probe.compute_bounds, probe.res_x, probe.res_y, probe.data = true, true, w, h, data
+    return probe:update()
+end
+
+local fonts = {}
+-- Fonts differ in how tall their digits are within a line, and how far below its middle they stand:
+-- the line for digits of 0.7, and the way down, both for a size of 1.
+-- Only the top edge of a measurement is exact, so the bottom is measured upside down.
+local function font()
+    local found = fonts[draw.font]
+    if found then return found end
+    local function top(turn)
+        local bounds = bounds_of(("{\\an5\\pos(150,150)\\frz%d\\fn%s\\fs200\\b600\\bord0\\shad0}0"):format(turn, draw.font))
+        return bounds and bounds.y0
+    end
+    local up, down = top(0), top(180)
+    if not up or not down or up + down >= 300 then return { line = LINE, drop = 0 } end
+    local line = clamp(0.7 * 200 / (300 - up - down), 1, 2)
+    fonts[draw.font] = { line = line, drop = (up - down) / 2 / 200 * line }
+    return fonts[draw.font]
+end
+
+local function style(size, weight) return ("\\fn%s\\fs%.2f\\b%d\\bord0\\shad0"):format(draw.font, size * font().line, weight or 500) end
+
+local function right_edge(text, size, weight)
+    local bounds = bounds_of(("{\\an7\\pos(0,0)%s}%s"):format(style(size, weight), escape(text)))
+    return bounds and bounds.x1
+end
 
 function draw.text(text, x, y, size, ink, a, o)
     if a <= 0.004 or text == "" then return nil end
     o = o or {}
     return ("{\\an%d\\pos(%.2f,%.2f)\\q2%s\\1c%s\\1a%s%s}%s"):format(
-        o.an or 5, x, y, style(size, o.weight), color.ass(ink), alpha(a), o.extra or "", escape(text))
-end
-
-local probe
-local function right_edge(text, size, weight)
-    local w, h = mp.get_osd_size()
-    if not w or w < 1 then return end
-    probe = probe or mp.create_osd_overlay("ass-events")
-    probe.hidden, probe.compute_bounds, probe.res_x, probe.res_y = true, true, w, h
-    probe.data = ("{\\an7\\pos(0,0)%s}%s"):format(style(size, weight), escape(text))
-    local bounds = probe:update()
-    return bounds and bounds.x1
+        o.an or 5, x, y - font().drop * size, style(size, o.weight), color.ass(ink), alpha(a), o.extra or "", escape(text))
 end
 
 -- Slow, about 5 ms, so every answer is kept.
-function draw.width(text, size, weight)
+function draw.width(text, size, weight, exact)
     if text == "" then return 0 end
-    text = text:gsub("%d", "0") -- so that a clock keeps its width
+    if not exact then text = text:gsub("%d", "0") end -- so that a clock keeps its width
     local key = ("%s|%.1f|%d|%s"):format(draw.font, size, weight or 500, text)
     if not widths[key] then
         if count > 2000 then widths, escaped, count = {}, {}, 0 end

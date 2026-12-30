@@ -327,6 +327,7 @@ local held, drag = false, false -- whether the button is down, and on the timeli
 local tip = { p = spring(0, 360, 32), since = 0 }
 local thumb = { p = spring(0, 300, 32), up = spring(0), info = nil }
 local head = spring(0, 520, 42)
+local jump = { step = 0, stop = 0, open = spring(0), w = spring(0), a = 0 } -- the seconds of a seek with keys, in the playhead
 local grab = spring(0)
 local wave = { phase = 0, front = 0, energy = 0 }
 local volume = { a = 0, p = spring(0), level = spring(0, 900, 52), stop = 0 }
@@ -476,7 +477,7 @@ local function on_down()
         pressed.x, pressed.y = mouse.x, mouse.y
         volume.drag = hit.slide
         if hit.timeline then
-            drag = true
+            drag, jump.stop = true, 0
             start_drag()
             seek_to(timeline_time(mouse.x), true)
             seek.from = { t = state.time, now = seek.moved }
@@ -723,6 +724,29 @@ end
 
 local function smooth(x) x = clamp(x, 0, 1) return x * x * (3 - 2 * x) end
 
+-- A key moved the video: for a moment the playhead holds by how much, on the timeline alone.
+local function seeked(step)
+    local now, time = mp.get_time(), state.time or 0
+    if c["seek-hint"] == "no" or not state.duration or step == 0 then return end
+    if step > 0 and time >= state.duration - 0.1 or step < 0 and time <= 0.05 then return end
+    if now < jump.stop and jump.step * step > 0 then
+        jump.step = jump.step + step
+        jump.w.x = jump.w.x + 4
+    else
+        jump.step = step
+        jump.back, jump.ahead = math.ceil(time), math.ceil(state.duration - time)
+    end
+    jump.step = clamp(jump.step, -jump.back, jump.ahead)
+    jump.stop = now + c["seek-hint-time"]
+    if timeline and timeline.p.x <= 0.004 then head:set(time) end -- it was hidden, and stood somewhere else
+    wake()
+end
+
+local function jump_text()
+    local n = math.abs(jump.step)
+    return (n < 100 and ("%g"):format(math.floor(n * 100 + 0.5) / 100) or ("%d:%02d"):format(n / 60, n % 60))
+end
+
 -- The timeline and the card of the preview as one shape, with round inner corners between them.
 local function joined(card, x, y, w, h)
     local top = timeline.zone == "top"
@@ -753,7 +777,7 @@ local function joined(card, x, y, w, h)
     return draw.rounded(p)
 end
 
-local function draw_timeline(dt)
+local function draw_timeline(dt, now)
     local x, y, w, h = place(timeline)
     local a = clamp(timeline.p.x, 0, 1)
     local duration = state.duration
@@ -773,10 +797,27 @@ local function draw_timeline(dt)
     local function X(t) return left + width * clamp(t / duration, 0, 1) end
     local time = state.time or 0
     head.t = time
-    if drag or math.abs(head.t - head.x) < 1.5 then head:set(time) else head:step(dt) end
+    head.k, head.d = jump.step ~= 0 and 375 or 520, jump.step ~= 0 and 39 or 42
+    if drag or jump.step == 0 and math.abs(head.t - head.x) < 1.5 then head:set(time) else head:step(dt) end
     grab.t = drag and 1 or 0
     grab:step(dt)
-    local hx, thick = X(head.x), lerp(4, 6, grab.x) * S
+    local hx, thick, tall = X(head.x), lerp(4, 6, grab.x) * S, lerp(28, 30, grab.x) * S * lerp(0.4, 1, a)
+    local jumping, digits = jump.step ~= 0, nil
+    if jumping then
+        local show = now < jump.stop
+        digits = 0 -- one by one, so that a new number needs no new measurement
+        for digit in jump_text():gmatch(".") do digits = digits + draw.width(digit, 16 * S, 600, true) end
+        jump.open.t = show and 1 or 0
+        jump.open.k, jump.open.d = show and 375 or 1400, show and 24 or 75
+        jump.w.t = math.max(40, digits / S + 31)
+        if jump.open.x == 0 then jump.w:set(jump.w.t) end
+        local open = math.max(0, jump.open:step(dt))
+        jump.a = show and clamp((open - 0.6) / 0.4, 0, 1) or math.max(0, jump.a - dt / 0.06)
+        thick, tall = lerp(thick, jump.w:step(dt) * S, open), lerp(tall, 28 * S, math.min(1, open))
+        -- it stays inside of the round ends
+        hx = lerp(hx, clamp(hx, x + 4 * S + thick / 2, x + w - 4 * S - thick / 2), math.min(1, open))
+        if open == 0 and not show then jump.step = 0 end
+    end
     local gap = thick / 2 + 4 * S
 
     local waving = c.wave == "yes"
@@ -815,7 +856,7 @@ local function draw_timeline(dt)
         local x0, x1 = X(seg.from) + air(segs[i - 1]), X(seg.to) - air(segs[i + 1])
         if x1 - x0 < 2 * S then x1 = x0 + 2 * S end -- very short chapters stay visible
         local rl, rr, top = first and sh / 2 or inner, final and sh / 2 or inner, middle - sh / 2
-        if x0 < hx - gap then
+        if x0 < hx - gap - (jumping and 6 * S or 0) then
             local stop = math.min(x1, hx - gap)
             local list = seg.hot and paths.play_hot or paths.primary
             local r = stop < x1 and cut or rr
@@ -833,10 +874,16 @@ local function draw_timeline(dt)
     if at and not drag and math.abs(X(at) - hx) > gap + 6 * S and X(at) > left + 8 * S and X(at) < left + width - 8 * S then
         put(draw.shape(draw.rect(X(at) - 1.5 * S, middle - 12 * S, 3 * S, 24 * S, 0), C.surface, a))
     end
-    local bar = lerp(28, 30, grab.x) * S * lerp(0.4, 1, a)
-    put(draw.shape(draw.rect(hx - thick / 2, middle - bar / 2, thick, bar, thick / 2), C.ink, a))
+    put(draw.shape(draw.rect(hx - thick / 2, middle - tall / 2, thick, tall, thick / 2), C.ink, a))
+    if jumping and jump.a > 0 then
+        -- the sign is drawn, so that it and the digits stand in the middle as one
+        local at, size, b = hx - (digits + 11 * S) / 2, 8 * S, a * jump.a
+        put(draw.shape(draw.rect(at, middle - S, size, 2 * S, S), C.surface, b))
+        if jump.step > 0 then put(draw.shape(draw.rect(at + size / 2 - S, middle - size / 2, 2 * S, size, S), C.surface, b)) end
+        put(draw.text(jump_text(), at + 11 * S, middle, 16 * S, C.surface, b, { an = 4, weight = 600 }))
+    end
 
-    if timeline.p.x > 0.3 then
+    if timeline.p.x > 0.3 and timeline.want then -- not when only a key has opened it
         add_hit(x, y, x + w, y + h, { id = "timeline", timeline = true })
         -- so does the bottom edge of the screen
         if timeline.zone == "bottom" then add_hit(0, H - 10 * S, W, H, { id = "timeline", timeline = true }) end
@@ -985,7 +1032,7 @@ local function draw_skip(dt, now)
     if show and s > 0.5 then add_hit(x, y, x + w, y + h, { id = "skip", act = do_skip }) end
 end
 
--- Volume and seek hint -------------------------------------------------------
+-- Volume ------------------------------------------------------------------------
 
 -- The track has a gap at 100, like the chapters of the timeline.
 local function volume_track(length)
@@ -1079,62 +1126,6 @@ local function draw_volume(dt, now)
         add_hit(ix - 18 * S, iy - 18 * S, ix + 18 * S, iy + 18 * S, { id = "mute", volume = true, act = function()
             mp.set_property_bool("mute", not state.mute)
         end })
-    end
-end
-
--- One for each direction: a new one can come while the other leaves.
-local function new_hint() return { a = 0, step = 0, stop = 0, k = spring(0), z = spring(1), w = spring(0) } end
-local hints = { [1] = new_hint(), [-1] = new_hint() }
-
--- A key moved the video by so many seconds.
-local function seeked(step)
-    local now, time = mp.get_time(), state.time or 0
-    if c["seek-hint"] == "no" or not state.duration or step == 0 then return end
-    if step > 0 and time >= state.duration - 0.1 or step < 0 and time <= 0.05 then return end
-    local side = step > 0 and 1 or -1
-    local hint = hints[side]
-    if now < hint.stop + 0.12 then
-        hint.step = math.min(hint.step + math.abs(step), hint.most)
-        hint.k.x = 6
-    else
-        hint.most = math.ceil(side > 0 and state.duration - time or time)
-        hint.step, hint.a = math.min(math.abs(step), hint.most), 0
-        hint.k.x, hint.k.v = -10, 0
-        hint.z.x, hint.z.v = 0.8, 0
-        hint.w:set(0)
-    end
-    hint.stop = now + math.max(0.08, c["seek-hint-time"])
-    hints[-side].stop = math.min(hints[-side].stop, now)
-    wake()
-end
-
--- Drawn like the sign for pausing: a body that points where it goes, and throws off a chevron.
-local function draw_hint(dt, now)
-    for side, hint in pairs(hints) do
-        local show = now < hint.stop
-        hint.a = clamp(hint.a + (show and dt / 0.07 or -dt / 0.12), 0, 1)
-        if hint.a > 0 then
-            moving = true
-            local a, n = hint.a, hint.step
-            local text = n < 100 and ("%g"):format(math.floor(n * 100 + 0.5) / 100) or ("%d:%02d"):format(n / 60, n % 60)
-            hint.w.t = math.max(56, draw.width(text, 24 * S, 600) / S + 36)
-            if hint.w.x == 0 then hint.w:set(hint.w.t) end
-            for _, s in ipairs({ hint.k, hint.z, hint.w }) do s:step(dt) end
-            local half, k, z = hint.w.x / 2, hint.k.x + (show and 0 or (1 - a) * 8), hint.z.x * S
-            local x, y = W / 2, H / 2
-            if c["seek-hint"] == "sides" then x = x + side * math.min(W * 0.3, W / 2 - 110 * S - half * S) end
-            local function shape(points)
-                for _, p in ipairs(points) do p[1], p[2], p[3] = x + side * p[1] * z, y + p[2] * z, p[3] * z end
-                return draw.rounded(points)
-            end
-            local c0 = half - 10 + k
-            local path = shape({ { -half, -26, 26 }, { half - 14, -26, 10 }, { half, 0, 6 }, { half - 14, 26, 10 }, { -half, 26, 26 } })
-                .. shape({ { c0, -26, 4 }, { c0 + 9, -26, 6 }, { c0 + 23, 0, 6 }, { c0 + 9, 26, 6 }, { c0, 26, 4 }, { c0 + 14, 0, 6 } })
-            local body = c["seek-hint-opacity"] / 100 * a
-            put(draw.shape(path, C.primary, body, ("\\bord%.2f\\3c%s\\3a&H%02X&"):format(4 * z, color.ass(C.surface),
-                math.floor((1 - body * 0.6) * 255))))
-            put(draw.text(text, x - side * 4.5 * z, y, 24 * z, C.on_primary, a * 0.95, { weight = 600 }))
-        end
     end
 end
 
@@ -1428,7 +1419,9 @@ local function reveal(now)
         local titled = false
         for _, seg in ipairs(piece.segs) do titled = titled or seg.item.title end
         piece.want = piece.near or held or titled and now < flash
-        piece.p.t = piece.want and 1 or 0
+        local jumping = piece.timeline and not piece.want and now < jump.stop + 0.12
+        piece.p.t = (piece.want or jumping) and 1 or 0
+        if piece.timeline then piece.p.k, piece.p.d = jumping and 900 or 240, jumping and 60 or 31 end
     end
 end
 
@@ -1478,12 +1471,11 @@ local function frame()
         if not piece.timeline then draw_piece(piece, dt, now) end
     end
     layout_preview(dt)
-    local first_track = timeline and draw_timeline(dt) or #out + 1
+    local first_track = timeline and draw_timeline(dt, now) or #out + 1
     local first_card = #out + 1
     draw_skip(dt, now)
     draw_preview()
     draw_volume(dt, now)
-    draw_hint(dt, now)
     draw_menu(dt)
     draw_tip(dt, now)
     draw_pulse(dt, now)

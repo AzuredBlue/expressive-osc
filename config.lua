@@ -18,11 +18,11 @@ local CHOICES = {
     ["progress-line"] = { "window", "always", "no" },
     ["wave"] = { "yes", "no" },
     ["volume"] = { "right", "left", "top", "bottom", "no" },
-    ["seek-hint"] = { "sides", "center", "no" },
+    ["seek-hint"] = { "timeline", "no" },
 }
 local NUMBERS = {
     size = { 70, 160 }, near = { 20, 300 }, ["pulse-opacity"] = { 0, 100 },
-    ["volume-time"] = { 0.2, 10 }, ["seek-hint-time"] = { 0.1, 5 }, ["seek-hint-opacity"] = { 10, 100 },
+    ["volume-time"] = { 0.2, 10 }, ["seek-hint-time"] = { 0.1, 5 },
 }
 
 local function defaults()
@@ -37,7 +37,7 @@ local function defaults()
         skip = { opening = true, ending = true },
         timeline = "bottom", ["progress-line"] = "window", wave = "no",
         accent = "auto", font = "auto", size = 100, near = 80, buttons = {},
-        volume = "right", ["volume-time"] = 1.2, ["seek-hint"] = "sides", ["seek-hint-time"] = 0.35, ["seek-hint-opacity"] = 85, ["pulse-opacity"] = 72,
+        volume = "right", ["volume-time"] = 1.2, ["seek-hint"] = "timeline", ["seek-hint-time"] = 0.6, ["pulse-opacity"] = 72,
     }
 end
 
@@ -93,7 +93,7 @@ end
 function config.parse(text)
     local c, errors, seen, written = defaults(), {}, {}, {}
     local keys = { "accent", "font", "size", "near", "timeline", "timeline-shows", "progress-line", "skip", "wave",
-        "volume", "volume-time", "seek-hint", "seek-hint-time", "seek-hint-opacity", "pulse-opacity" }
+        "volume", "volume-time", "seek-hint", "seek-hint-time", "pulse-opacity" }
     for _, place in ipairs(config.PLACES) do keys[#keys + 1] = place end
 
     local n = 0
