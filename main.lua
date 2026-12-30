@@ -334,7 +334,8 @@ local hits = {}            -- what can be clicked, the topmost last
 local hover, pressed       -- entries of hits
 local held, drag = false, false -- whether the button is down, and on the timeline
 local tip = { p = spring(0, 360, 32), since = 0 }
-local thumb = { p = spring(0, 300, 32), up = spring(0, nil, nil, 0.2), info = nil }
+local picture = { file = nil, w = 0, h = 0 } -- of the preview
+local thumb = { p = spring(0, 300, 32), tall = spring(0, 300, 32), up = spring(0, nil, nil, 0.2), info = nil }
 local head = spring(0, 520, 42)
 local jump = { step = 0, stop = 0, open = spring(0), w = spring(0, nil, nil, PX), a = 0 } -- the seconds of a seek with keys, in the playhead
 local grab = spring(0, nil, nil, 0.04) -- two pixels: do not draw on for less than can be seen
@@ -785,27 +786,43 @@ local function jump_text()
     return (n < 100 and ("%g"):format(math.floor(n * 100 + 0.5) / 100) or ("%d:%02d"):format(n / 60, n % 60))
 end
 
-local tab = {} -- the part of the card, for as long as it only moves
+local feet = {} -- the round inner corners, for as long as they stay the same
+
+-- The card on the timeline: one finished shape that slides out from behind it. Only its place changes while it
+-- opens, moves and closes, so mpv never has to draw and blur it anew.
+local function slide(card, near, top)
+    local w, full = card.w, card.full + 24 * S -- its other end stays behind the timeline
+    local tip = top and card.y + card.h or card.y
+    local at, path = top and tip - full or tip, draw.rect(0, 0, w, full, 14 * S)
+    local function cut(by)
+        return top and ("\\clip(0,%d,%d,%d)"):format(near - by, W, H) or ("\\clip(0,0,%d,%d)"):format(W, near + by)
+    end
+    put(draw.shadow(path, 1, 5 * S, card.x, card.h == card.full and draw.hole(card.x, card.y, w, card.h, 14 * S) or cut(2 * S), at))
+    return function()
+        put(draw.shape(path, C.surface, 1, cut(4 * S), card.x, at))
+        local f = math.min(12 * S * (1 - clamp(card.up / 6, 0, 1)), math.abs(tip - near) - 14 * S)
+        if f <= 0.5 then return end
+        local key = ("%.2f %.2f"):format(f, w)
+        if key ~= feet.key then
+            local up, over = top and f or -f, (top and -4 or 4) * S
+            local function foot(side, out)
+                return draw.rounded({ { side - out, over, 0 }, { side - out, up - (top and -1 or 1), 0 }, { side, up - (top and -1 or 1), 0 },
+                    { side, 0, f }, { side + out * (f + 1), 0, 0 }, { side + out * (f + 1), over, 0 } })
+            end
+            feet.key, feet.path = key, foot(0, -1) .. foot(w, 1)
+        end
+        put(draw.shape(feet.path, C.surface, 1, nil, card.x, near))
+    end
+end
 
 -- The timeline and the card of the preview as one shape, with round inner corners between them.
-local function joined(card, x, y, w, h, solid)
+local function joined(card, x, y, w, h)
     local top = timeline.zone == "top"
     local near, far = top and y + h or y, top and y or y + h -- edges of the timeline: at the card, and away from it
     local tip = top and card.y + card.h or card.y
     local loose = 1 - clamp(card.up / 6, 0, 1)
     local round = math.min(14 * S, math.abs(tip - near) / 2)
     local foot = math.min(12 * S * loose, math.abs(tip - near) / 2) -- or it stands above a card that is nearly gone
-    if solid and card.x - x >= 30 * S and x + w - card.x - card.w >= 30 * S then
-        -- (not while they fade: two shapes would show where they overlap)
-        -- away from the ends the long plate stays as it is, and only the small part on it is drawn anew
-        local f, inside, w1 = foot, near + (top and -4 or 4) * S, card.w
-        local key = ("%.2f %.2f %.2f %.2f %.2f"):format(near, tip, f, round, w1)
-        if key ~= tab.key then
-            tab.key, tab.path = key, draw.rounded({ { -f - 1, inside, 0 }, { -f - 1, near, 0 }, { 0, near, f }, { 0, tip, round },
-                { w1, tip, round }, { w1, near, f }, { w1 + f + 1, near, 0 }, { w1 + f + 1, inside, 0 } })
-        end
-        return draw.rect(x, y, w, h, 18 * S), tab.path
-    end
     local p = { { x, far, 18 * S } }
     local function shoulder(at, side, first)
         local u = math.abs(side - at)
@@ -835,12 +852,19 @@ local function draw_timeline(dt, now)
     local whole, base -- the plate, and where it stands in the list
     if card and card.joined then
         put(draw.shadow(draw.rect(x, y, w, h, 18 * S), a, 5 * S, nil, draw.hole(x, y, w, h, 18 * S)))
-        put(draw.shadow(draw.rect(0, card.y, card.w, card.h, 14 * S), a, 5 * S, card.x, draw.hole(card.x, card.y, card.w, card.h, 14 * S)))
-        local part
-        whole, part = joined(card, x, y, w, h, a == 1)
-        put(draw.shape(whole, C.surface, a))
-        base = #out
-        if part then put(draw.shape(part, C.surface, a, nil, card.x)) end
+        if a == 1 and card.x - x >= 30 * S and x + w - card.x - card.w >= 30 * S then
+            -- not while they fade: two shapes would show where they overlap. And not at the round ends.
+            local body = slide(card, timeline.zone == "top" and y + h or y, timeline.zone == "top")
+            whole = draw.rect(x, y, w, h, 18 * S)
+            put(draw.shape(whole, C.surface, a))
+            base = #out
+            body()
+        else
+            put(draw.shadow(draw.rect(0, card.y, card.w, card.h, 14 * S), a, 5 * S, card.x, draw.hole(card.x, card.y, card.w, card.h, 14 * S)))
+            whole = joined(card, x, y, w, h)
+            put(draw.shape(whole, C.surface, a))
+            base = #out
+        end
     else
         plate(x, y, w, h, 18 * S, a)
         whole, base = draw.rect(x, y, w, h, 18 * S), #out
@@ -960,7 +984,6 @@ local function draw_timeline(dt, now)
 end
 
 -- thumbfast hands over its picture, so that the corners can be rounded before mpv draws it.
-local picture = { file = nil, w = 0, h = 0 }
 local function place_picture()
     if not picture.time or not picture.file then return end
     local w, h = picture.w, math.min(picture.h, math.floor(picture.room / picture.scale))
@@ -996,26 +1019,22 @@ local function show_picture(time, x, y, room)
     end
 end
 
--- Makes the pixels outside of the round corners clear, in the n rows at the top or the bottom.
-local function round_rows(data, w, n, r, top)
-    local rows = {}
-    for at = 0, n - 1 do
-        local dy = math.max(0, r - (top and at or n - 1 - at) - 0.5)
-        local from, left, right, i = at * w * 4, "", "", 0
-        local function faded(column, share)
-            local b, g, red, a = data:byte(from + column * 4 + 1, from + column * 4 + 4)
-            return string.char(math.floor(b * share), math.floor(g * share), math.floor(red * share), math.floor(a * share))
-        end
-        while i < n do
-            local dx = math.max(0, r - i - 0.5)
-            local share = math.max(0, r - math.sqrt(dx * dx + dy * dy) + 0.5)
-            if share >= 1 then break end
-            left, right = left .. faded(i, share), faded(w - 1 - i, share) .. right
-            i = i + 1
-        end
-        rows[at + 1] = left .. data:sub(from + i * 4 + 1, from + (w - i) * 4) .. right
+-- Row y of a picture, clear outside of the round corners. dy is how far it is from their middle.
+local function round_row(data, w, y, n, r, dy)
+    dy = math.max(0, dy)
+    local from, left, right, i = y * w * 4, "", "", 0
+    local function faded(column, share)
+        local b, g, red, a = data:byte(from + column * 4 + 1, from + column * 4 + 4)
+        return string.char(math.floor(b * share), math.floor(g * share), math.floor(red * share), math.floor(a * share))
     end
-    return table.concat(rows)
+    while i < n do
+        local dx = math.max(0, r - i - 0.5)
+        local share = math.max(0, r - math.sqrt(dx * dx + dy * dy) + 0.5)
+        if share >= 1 then break end
+        left, right = left .. faded(i, share), faded(w - 1 - i, share) .. right
+        i = i + 1
+    end
+    return left .. data:sub(from + i * 4 + 1, from + (w - i) * 4) .. right
 end
 
 local function take_picture(json)
@@ -1024,23 +1043,27 @@ local function take_picture(json)
     local from, file, w, h = new.thumbnail .. ".bgra", new.thumbnail .. ".round", new.width, new.height
     local info = utils.file_info(from)
     if not info or info.size ~= w * h * 4 then return end
-    -- Ours from here on: thumbfast makes a new file for the next one. Windows does not rename over a file.
-    os.remove(file)
-    os.rename(from, file)
-    local taken = io.open(file, "r+b")
-    if not taken then return end
+    local taken = io.open(from, "rb")
+    local data = taken and taken:read("*a")
+    if taken then taken:close() end
+    if not data or #data ~= w * h * 4 then return end
     picture.scale = new.scale_factor or 1
     local r = math.min(10 * S / picture.scale, w / 2, h / 2)
     local n = math.ceil(r)
-    for _, top in ipairs({ true, false }) do
-        local start = top and 0 or (h - n) * w * 4
-        taken:seek("set", start)
-        local rows = round_rows(taken:read(n * w * 4), w, n, r, top)
-        taken:seek("set", start)
-        taken:write(rows)
+    -- mpv keeps rows of a multiple of 16 pixels, and reads a file with others row by row, for every step the picture
+    -- moves. So it gets clear pixels on the right. (Only a longer stride does not do: mpv then misses the last rows.)
+    local wide = math.ceil(w / 16) * 16
+    local rows, gap = {}, ("\0"):rep((wide - w) * 4)
+    for y = 0, h - 1 do
+        rows[y + 1] = (y < n and round_row(data, w, y, n, r, r - y - 0.5) or y >= h - n and round_row(data, w, y, n, r, r - h + y + 0.5)
+            or data:sub(y * w * 4 + 1, (y + 1) * w * 4)) .. gap
     end
-    taken:close()
-    picture.file, picture.w, picture.h, picture.id, picture.at_x = file, w, h, new.overlay_id, nil
+    local ours = io.open(file, "wb")
+    if not ours then return end
+    ours:write(table.concat(rows))
+    ours:close()
+    picture.old = false
+    picture.file, picture.w, picture.h, picture.id, picture.at_x = file, wide, h, new.overlay_id, nil
     if picture.x then place_picture() end
     if not ticker:is_enabled() then flush() end -- or with the next frame
 end
@@ -1222,11 +1245,14 @@ local function layout_preview(dt)
     if p <= 0.01 or not thumb.last or not timeline then return end
     local info = thumb.info
     local card = { want = want, clock = items.time(thumb.last), title = items.chapter_name(thumb.last) }
-    -- while dragging the video itself is the picture, and a second player would only slow it down
-    card.picture = info and not info.disabled and not drag and c["timeline-shows"].thumbnail and H > 300 * S
+    card.picture = info and not info.disabled and c["timeline-shows"].thumbnail and H > 300 * S
     local cw = draw.width(card.clock, TEXT * S)
     if card.picture then
-        card.w, card.full = info.width + 8 * S, info.height + 32 * S
+        -- while dragging the video itself is the picture, and a second player would only slow it down. A click is no drag.
+        if drag and seek.moved > seek.started then picture.old = true end
+        thumb.tall.t = picture.file and not picture.old and 1 or 0 -- without a picture just the line with the time
+        if p < 0.05 then thumb.tall:set(thumb.tall.t) end
+        card.w, card.full = info.width + 8 * S, lerp(28 * S, info.height + 32 * S, clamp(thumb.tall:step(dt), 0, 1))
         card.title = draw.fit(card.title, TEXT * S, 500, card.w - cw - 40 * S)
     else
         card.w, card.full = cw + 28 * S, 28 * S
@@ -1244,7 +1270,7 @@ local function layout_preview(dt)
     card.top = timeline.zone == "top"
     if card.top then
         card.up, card.joined = 0, true
-        card.y, card.h = line_y + line_h, card.full * p
+        card.y, card.h = line_y + line_h, math.floor(card.full * p + 0.5)
         thumb.card = card
         return
     end
@@ -1259,14 +1285,17 @@ local function layout_preview(dt)
         for _, piece in ipairs(pieces) do if piece.zone == "bottom" and not piece.timeline then avoid(place(piece, true)) end end
     end
     if skip.shown then avoid(skip.x0, skip.y0, W) end
-    thumb.up.t = (line_y - highest) / S
+    if want then thumb.up.t = (line_y - highest) / S end -- one that leaves stays what it is
     if p < 0.1 then thumb.up:set(thumb.up.t) end
     card.up = thumb.up:step(dt)
     if card.up <= 0 and thumb.up.t == 0 then thumb.up:set(0) card.up = 0 end -- it lands on the timeline, and does not swing on below
     card.joined = card.up < 6
-    if card.joined then card.h = card.full * p else card.h = card.full end
-    card.y = line_y - card.up * S - card.h
-    if not card.joined then card.y = card.y + (1 - p) * 14 * S end
+    -- On the timeline it grows out of it. Above the buttons it grows from the line with the time, which fades in and out.
+    local free = clamp(card.up / 6, 0, 1)
+    card.a = lerp(1, clamp(p / 0.2, 0, 1), free)
+    -- whole pixels, like the picture in it
+    card.h = math.floor(lerp(28 * S * free, card.full, lerp(p, clamp((p - 0.2) / 0.8, 0, 1), free)) + 0.5)
+    card.y = math.floor(line_y - card.up * S + 0.5) - card.h
     thumb.card = card
 end
 
@@ -1275,11 +1304,11 @@ local function draw_preview()
     if not card then show_picture() return end
     local x, y, w, h = card.x, card.y, card.w, card.h
     if not card.joined then
-        local path = draw.standing(0, y, w, h, 14 * S * math.min(1, (card.up - 6) / 12), 14 * S)
-        put(draw.shadow(path, p, 5 * S, x, draw.hole(x, y, w, h, 14 * S)))
-        put(draw.shape(path, C.surface, p, nil, x))
+        local path = draw.standing(0, 0, w, h, 14 * S * math.min(1, (card.up - 6) / 12), 14 * S)
+        put(draw.shadow(path, card.a, 5 * S, x, draw.hole(x, y, w, h, 14 * S), y))
+        put(draw.shape(path, C.surface, card.a, nil, x, y))
     end
-    local a = card.joined and clamp((p - 0.6) / 0.4, 0, 1) or p
+    local a = card.joined and clamp((p - 0.6) / 0.4, 0, 1) or card.a
     local base = card.top and y + 14 * S or y + h - 14 * S
     if card.title ~= "" then
         put(draw.text(card.clock, x + 14 * S, base, TEXT * S, C.ink, a, { an = 4 }))
@@ -1287,11 +1316,13 @@ local function draw_preview()
     else
         put(draw.text(card.clock, x + w / 2, base, TEXT * S, C.ink, a))
     end
-    -- mpv cannot fade a picture. In a card that grows out of the timeline it comes up with it, otherwise
-    -- it waits until the card has nearly arrived. thumbfast looks for it meanwhile.
-    if card.picture and (card.want or card.joined and picture.drawn) then
-        local left = (card.joined or p > 0.85) and math.floor(x + 4 * S + 0.5)
-        show_picture(thumb.last, left, math.floor((card.top and y + 28 * S or y + 4 * S) + 0.5), card.joined and (timeline.p.x > 0.5 and h - 32 * S or 0))
+    -- mpv cannot fade a picture, but it can cut it off below: it comes and goes with the height of the card.
+    local room = timeline.p.x > 0.5 and h - 32 * S or 0
+    if card.picture and (card.want and not picture.old or picture.drawn) then
+        -- one that leaves asks for no other
+        show_picture(card.want and not picture.old and thumb.last or tonumber(picture.time), math.floor(x + 4 * S + 0.5),
+            math.floor((card.top and y + 28 * S or y + 4 * S) + 0.5), room)
+    elseif card.picture and card.want and not drag then show_picture(thumb.last, nil, nil, 0)
     else show_picture() end
 end
 
@@ -1556,7 +1587,7 @@ local function frame()
         mp.command("begin-vo-dragging")
     end
 
-    still = still and hover and hover.timeline and not pressed and not menu.open
+    still = still and not (hover and hover.seg) and not pressed and not menu.open
     for _, piece in ipairs(pieces) do
         piece.p:step(dt)
         still = still and piece.p.x == piece.p.t
@@ -1569,7 +1600,7 @@ local function frame()
         draw_line()
         for _, piece in ipairs(pieces) do if not piece.timeline then draw_piece(piece, dt, now) end end
         kept.at, kept.hits = now, nil
-        if not moving and hover and hover.timeline then kept.out, kept.hits = { unpack(out) }, { unpack(hits) } end
+        if not moving and not (hover and hover.seg) and not menu.open then kept.out, kept.hits = { unpack(out) }, { unpack(hits) } end
     end
     layout_preview(dt)
     local first_plate = #out + 1
@@ -1807,6 +1838,7 @@ mp.register_event("file-loaded", function()
 end)
 mp.register_event("end-file", function()
     loaded = false
+    picture.old = true -- of another file
     if drag then stop_drag() end
     held, pressed, drag, volume.drag = false, nil, false, nil
     state.time = nil

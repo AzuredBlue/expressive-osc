@@ -99,10 +99,10 @@ function draw.polygon(points)
     return table.concat(out, " ") .. " "
 end
 
--- x moves the path: mpv keeps the finished picture of one that only moves, and draws a changed one anew.
-function draw.shape(path, fill, a, extra, x)
+-- x and y move the path: mpv keeps the finished picture of one that only moves, and draws a changed one anew.
+function draw.shape(path, fill, a, extra, x, y)
     if path == "" or a <= 0.004 then return nil end
-    return ("{\\an7\\pos(%.2f,0)\\bord0\\shad0\\1c%s\\1a%s%s\\p5}%s"):format(x or 0, color.ass(fill), alpha(a), extra or "", path)
+    return ("{\\an7\\pos(%.2f,%.2f)\\bord0\\shad0\\1c%s\\1a%s%s\\p5}%s"):format(x or 0, y or 0, color.ass(fill), alpha(a), extra or "", path)
 end
 
 -- Leaves out what lies under something solid with corners of r. mpv sends every pixel of every layer to the
@@ -116,8 +116,8 @@ function draw.hole(x, y, w, h, r)
     return x1 > x0 and y1 > y0 and (x1 - x0) * (y1 - y0) > 8000 and ("\\iclip(%d,%d,%d,%d)"):format(x0, y0, x1, y1) or ""
 end
 
-function draw.shadow(path, a, blur, x, hole)
-    return draw.shape(path, { 0, 0, 0 }, a * 0.34, ("\\blur%.1f%s"):format(blur, a == 1 and hole or ""), x)
+function draw.shadow(path, a, blur, x, hole, y)
+    return draw.shape(path, { 0, 0, 0 }, a * 0.34, ("\\blur%.1f%s"):format(blur, a == 1 and hole or ""), x, y)
 end
 
 -- Icons: outlines on a 24 grid, in the path language of SVG -------------------
