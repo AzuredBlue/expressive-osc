@@ -266,7 +266,7 @@ local seek = { busy = false }
 -- mpv itself shows a picture of every seek before it starts the next one.
 local function seek_to(t, fast)
     state.time = t
-    seek.busy, seek.fast = true, fast
+    seek.busy, seek.fast, seek.at = true, fast, mp.get_time()
     mp.commandv("seek", t, fast and "absolute+keyframes" or "absolute+exact")
     seek.timer:kill()
     seek.timer:resume()
@@ -1279,13 +1279,27 @@ local function layout_preview(dt)
     local speed = p > 0.1 and thumb.x and (pointer - thumb.x) / dt or 0
     thumb.x, thumb.speed = pointer, lerp(thumb.speed or 0, speed, 1 - math.exp(-dt * 30))
     local at, air = card.x + clamp(thumb.speed * 0.08, -60 * S, 60 * S), 6 * S -- a click elsewhere is no such movement
-    local from, to, highest = at - air, at + card.w + air, line_y
-    local function avoid(x, y, w) if x and x < to and x + w > from then highest = math.min(highest, y - 8 * S) end end
+    local dragged = drag and seek.moved > seek.started
+    local rise = 0
+    local function avoid(x, y, w)
+        if not x then return end
+        local share = x < at + card.w + air and x + w > at - air and 1 or 0
+        -- While dragging the height goes by how near the buttons are, and not by time: a paused mpv shows nothing
+        -- between the pictures of two seeks, and any animation would stop halfway whenever the pointer rests.
+        if dragged then share = 1 - smooth((math.max(x - card.x - card.w, card.x - x - w) - air) / (48 * S)) end
+        rise = math.max(rise, share * (line_y - y + 8 * S) / S)
+    end
     if last_row then
         for _, piece in ipairs(pieces) do if piece.zone == "bottom" and not piece.timeline then avoid(place(piece, true)) end end
     end
     if skip.shown then avoid(skip.x0, skip.y0, W) end
-    if want then thumb.up.t = (line_y - highest) / S end -- one that leaves stays what it is
+    if want then -- one that leaves stays what it is
+        if dragged then
+            thumb.rest = (thumb.rest or thumb.up.x - rise) * math.exp(-dt * 20) -- of the height before the drag
+            thumb.up:set(rise + thumb.rest)
+        elseif seek.busy or state.pause and mp.get_time() < (seek.at or 0) + 0.1 then moving = true -- nothing would be seen yet
+        else thumb.up.t, thumb.rest = rise, nil end
+    end
     if p < 0.1 then thumb.up:set(thumb.up.t) end
     card.up = thumb.up:step(dt)
     if card.up <= 0 and thumb.up.t == 0 then thumb.up:set(0) card.up = 0 end -- it lands on the timeline, and does not swing on below
