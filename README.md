@@ -41,6 +41,17 @@ To open a menu with a key, in `input.conf`:
 
 `playlist`, `chapter`, `subtitles`, `audio`, `video` and `quality` work as well.
 
+## From another Lua script
+
+Check `local t = mp.get_property_native("user-data/expressive-osc/ui")` when showing UI.
+If `t` exists and `t.version == 1`, load `local ui = assert(loadfile(t.dir .. "/ui.lua"))(t)`
+once and reuse it. `ui.message("Playing", "2/5", 2)` replaces the previous message in place.
+
+For a panel, pass `ui.panel(function(put, theme, w, h, dt, progress, opacity) ... end)`.
+Use `theme.colors`, `theme.scale`, `put(ui.draw.text(...))` and the helpers in `widgets.lua`.
+Handle input in your script and call `ui.redraw()` on changes. Springs and theme updates
+redraw automatically. `ui.close()` returns pointer and menu input to the controls.
+
 ## Files
 
 | File | What it does |
@@ -49,6 +60,8 @@ To open a menu with a key, in `input.conf`:
 | `items.lua` | what each word of the config shows and does, and the menus |
 | `config.lua` | reads the config |
 | `draw.lua` | shapes, icons, text |
+| `widgets.lua` | springs, plates, menu rows and sliders |
+| `ui.lua` | messages and panels for other scripts |
 | `color.lua` | the shades of the accent |
 | `accent.lua` | the accent and font of the desktop |
 

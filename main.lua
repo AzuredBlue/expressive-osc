@@ -7,7 +7,8 @@ local utils = require "mp.utils"
 local config = require "config"
 local color = require "color"
 local accent = require "accent"
-local draw = require "draw"
+local ui = require "widgets"
+local draw = ui.draw
 local items = require "items"
 
 local c, C                 -- the config, and the palette
@@ -22,29 +23,8 @@ local function value(v) if type(v) == "function" then return v() end return v en
 -- Springs --------------------------------------------------------------------
 
 local unpack = unpack or table.unpack
-local moving = false -- whether anything moved in this frame
 
-local Spring = {}
-Spring.__index = Spring
--- The defaults overshoot by 8%, like the title bar buttons of KDE Expressive.
--- `rest` is how near to its end a spring stops. One that counts in pixels stops at PX: nobody sees the
--- rest of its way, and it took a third of all frames.
-local PX = 0.05
-local function spring(x, k, d, rest)
-    return setmetatable({ x = x, t = x, v = 0, k = k or 375, d = d or 24, rest = rest or 0.002 }, Spring)
-end
-function Spring:step(dt)
-    if self.x == self.t and self.v == 0 then return self.x end
-    local n = math.max(1, math.ceil(dt / 0.004))
-    local h = dt / n
-    for _ = 1, n do
-        self.v = self.v + (self.k * (self.t - self.x) - self.d * self.v) * h
-        self.x = self.x + self.v * h
-    end
-    if math.abs(self.v) < 10 * self.rest and math.abs(self.t - self.x) < self.rest then self.x, self.v = self.t, 0 else moving = true end
-    return self.x
-end
-function Spring:set(x) self.x, self.t, self.v = x, x, 0 end
+local spring, PX = ui.spring, 0.05
 
 -- Layout ---------------------------------------------------------------------
 
@@ -379,10 +359,12 @@ local function menu_reveal()
     menu.scroll.t = clamp(top, 0, math.max(0, #menu.rows - shown))
 end
 
+local panel, publish
 local menu_keys = {}
 local function close_menu()
     if not menu.open then return end
     menu.open = false
+    if not menu.up then publish() end
     for name in pairs(menu_keys) do mp.remove_key_binding(name) end
     menu_keys = {}
     wake()
@@ -394,6 +376,7 @@ local function choose(row)
 end
 
 local function open_menu(name, seg)
+    if panel then return end
     if menu.open and menu.name == name then return close_menu() end
     local data = items.menus[name]()
     if not seg then -- from another menu: where that one was
@@ -417,6 +400,7 @@ local function open_menu(name, seg)
     menu.scroll:set(0)
     menu_reveal()
     menu.scroll:set(menu.scroll.t)
+    if not menu.up then publish() end
 
     local function key(keys, id, act, options)
         id = "expressive-" .. id
@@ -594,9 +578,7 @@ local function show(overlay, first, last)
 end
 
 local function plate(x, y, w, h, l, a, fill, r)
-    local path = draw.rect(x, y, w, h, l, r)
-    put(draw.shadow(path, a, 5 * S, nil, draw.hole(x, y, w, h, math.min(math.max(l, r or l), w / 2, h / 2))))
-    put(draw.shape(path, fill or C.surface, a))
+    ui.plate(put, S, x, y, w, h, l, a, fill or C.surface, r)
 end
 
 -- The two bars of the pause sign, which are also the two halves of the play sign. f goes from 0, bars, to 1.
@@ -640,7 +622,7 @@ local function draw_segments(list, x, y, dt, a, now)
         local tint = down == seg and 1.2 or (over or on) and 1 or 0
         if math.abs(tint - seg.tint) > 0.01 then
             seg.tint = lerp(seg.tint, tint, 1 - math.exp(-dt * 28))
-            moving = true
+            ui.moving = true
         else seg.tint = tint end
 
         x = x + seg.gap * S
@@ -684,7 +666,7 @@ local function draw_segments(list, x, y, dt, a, now)
             seg.now = text
             if seg.swap then -- the old text goes, then the new one comes
                 local t = now - seg.swap
-                moving = true
+                ui.moving = true
                 if t < 0.06 then text, shown = seg.before, a * (1 - t / 0.06)
                 elseif t < 0.15 then shown = a * (t - 0.06) / 0.09
                 else seg.swap = nil end
@@ -913,7 +895,7 @@ local function draw_timeline(dt, now)
     elseif math.abs(head.t - head.x) < pixel / 4 and math.abs(head.v) < 10 * pixel then head:set(time) -- it goes on with the video
     else head:step(dt) end
     grab.t = drag and now - seek.started > 0.12 and 1 or 0 -- not for a click
-    if drag and grab.t == 0 then moving = true end
+    if drag and grab.t == 0 then ui.moving = true end
     grab:step(dt)
     local hx, thick, tall = X(head.x), lerp(4, 6, grab.x) * S, lerp(28, 30, grab.x) * S * lerp(0.4, 1, a)
     local jumping, digits = jump.step ~= 0, nil
@@ -937,7 +919,7 @@ local function draw_timeline(dt, now)
     local waving = c.wave == "yes"
     if waving then
         local front = clamp(wave.front + (state.pause and not drag and 1 or -1) * dt * 1100 * S, 0, W + 90 * S)
-        if front ~= wave.front or not state.pause or drag then moving = true end
+        if front ~= wave.front or not state.pause or drag then ui.moving = true end
         wave.front = front
         wave.energy = lerp(wave.energy, drag and 1.6 or 0, 1 - math.exp(-dt * 9))
         if not state.pause or drag then wave.phase = wave.phase + dt * (drag and 7 or 2.6) end
@@ -1142,7 +1124,7 @@ local function draw_skip(dt, now)
         if not skip.on then skip.section, skip.x0 = nil, nil end
         return
     end
-    if skip.a < 1 or skip.clicked then moving = true end
+    if skip.a < 1 or skip.clicked then ui.moving = true end
 
     local over = show and hover and hover.id == "skip"
     if show then
@@ -1205,7 +1187,7 @@ local function draw_volume(dt, now)
     local show = now < volume.stop
     volume.a = clamp(volume.a + (show and dt / 0.09 or -dt / 0.14), 0, 1)
     if volume.a <= 0 then volume.p:set(0) return end
-    moving = moving or volume.a < 1
+    ui.moving = ui.moving or volume.a < 1
     -- wakes up again when it is time to leave
     if show then volume.p.t = 1 end
     volume.p:step(dt)
@@ -1228,10 +1210,6 @@ local function draw_volume(dt, now)
     plate(x, y, vertical and 40 * S or long, vertical and long or 40 * S, 20 * S, a)
 
     -- along the bar from its quiet end, and across it
-    local function box(from, to, thick, low, high)
-        if vertical then return draw.standing(x + (40 - thick) / 2 * S, y + long - to * S, thick * S, (to - from) * S, low * S, high * S) end
-        return draw.rect(x + from * S, y + (40 - thick) / 2 * S, (to - from) * S, thick * S, low * S, high * S)
-    end
     local function at(along) return vertical and x + 20 * S or x + along * S, vertical and y + long - along * S or y + 20 * S end
 
     local parts = volume_track(length)
@@ -1239,18 +1217,8 @@ local function draw_volume(dt, now)
     for _, part in ipairs(parts) do
         if level >= part[3] then head_at = lerp(part[1], part[2], (math.min(level, part[4]) - part[3]) / (part[4] - part[3])) end
     end
-    head_at = clamp(head_at, 2, length - 2)
-    local thick = volume.drag and 3 or 2 -- half of it
-    for i, part in ipairs(parts) do
-        local low, high = i == 1 and 8 or 3, i == #parts and 8 or 3
-        local filled, rest = math.min(part[2], head_at - thick - 4), math.max(part[1], head_at + thick + 4)
-        if filled > part[1] + 1 then
-            put(draw.shape(box(42 + part[1], 42 + filled, 16, low, filled < part[2] and 3 or high),
-                state.mute and C.track_hot or i == 2 and C.ink or C.primary, a))
-        end
-        if rest < part[2] - 1 then put(draw.shape(box(42 + rest, 42 + part[2], 16, rest > part[1] and 3 or low, high), C.track, a)) end
-    end
-    put(draw.shape(box(42 + head_at - thick, 42 + head_at + thick, 32, thick, thick), C.ink, a))
+    ui.slider(put, C, S, x + (vertical and 0 or 42 * S), y + (vertical and 42 * S or 0), length, head_at,
+        volume.drag, a, vertical, parts, state.mute)
 
     local ix, iy = at(20)
     local on_icon = hover and hover.id == "mute"
@@ -1333,7 +1301,7 @@ local function layout_preview(dt)
         if dragged then
             thumb.rest = (thumb.rest or thumb.up.x - rise) * math.exp(-dt * 20) -- of the height before the drag
             thumb.up:set(rise + thumb.rest)
-        elseif seek.busy or state.pause and mp.get_time() < (seek.at or 0) + 0.1 then moving = true -- nothing would be seen yet
+        elseif seek.busy or state.pause and mp.get_time() < (seek.at or 0) + 0.1 then ui.moving = true -- nothing would be seen yet
         else thumb.up.t, thumb.rest = rise, nil end
     end
     if p < 0.1 then thumb.up:set(thumb.up.t) end
@@ -1380,7 +1348,7 @@ local function draw_tip(dt, now)
     local seg = hover and hover.seg
     if seg ~= tip.seg_now then tip.seg_now, tip.since = seg, now end
     local ready = seg and not menu.open and seg.item.tip and now - tip.since > 0.45
-    if seg and not ready and seg.item.tip then moving = true end
+    if seg and not ready and seg.item.tip then ui.moving = true end
     tip.p.t = ready and 1 or 0
     if ready then tip.seg, tip.text = seg, value(seg.item.tip) end
     tip.p:step(dt)
@@ -1461,16 +1429,10 @@ local function draw_menu(dt)
         local ry = list_top + (i - 1 - menu.scroll.x) * 35 * S
         local active = i == menu.at
         local first, last = i == 1, i == #menu.rows
-        row.tint = row.tint or spring(active and 1 or 0, 500, 44)
-        row.round = row.round or spring((active or row.chosen) and 14 or 4, 500, 44, PX)
-        row.tint.t, row.round.t = active and 1 or 0, (active or row.chosen) and 14 or 4
-        local fill = color.mix(row.chosen and C.tone or C.box, row.chosen and C.press or C.hover, clamp(row.tint:step(dt), 0, 1))
-        local round = row.round:step(dt)
-        if ry + 32 * S > list_top and ry < list_end then -- the next ones only get ready
-            local rx, rw = left + 6 * S, wide - 12 * S
-            -- the group is rounder at its ends
-            put(draw.shape(draw.rect(rx, ry, rw, 32 * S, (first or last) and 14 * S or round * S), fill, inside, rows))
-            if first ~= last then put(draw.shape(draw.rect(rx, first and ry + 16 * S or ry, rw, 16 * S, round * S), fill, inside, rows)) end
+        local visible = ry + 32 * S > list_top and ry < list_end
+        local rx, rw = left + 6 * S, wide - 12 * S
+        ui.row(visible and put, C, S, row, active, false, first, last, rx, ry, rw, inside, rows, dt)
+        if visible then
             local text = draw.fit(row.text, TEXT * S, 500, rw - (row.chosen and 48 or 24) * S)
             put(draw.text(text, rx + 12 * S, ry + 16 * S, TEXT * S, C.ink, inside, { an = 4, extra = rows }))
             if row.chosen then put(draw.icon("check", rx + rw - 18 * S, ry + 16 * S, 0.83 * S, 0, C.primary, inside, rows)) end
@@ -1505,7 +1467,7 @@ end
 
 local function draw_pulse(dt, now)
     local on, paused = now < pulse.stop, pulse.paused
-    if on then moving = true elseif pulse.a.x <= 0.01 then return end
+    if on then ui.moving = true elseif pulse.a.x <= 0.01 then return end
     -- pausing sinks back, playing blooms away
     pulse.a.t, pulse.z.t = on and 1 or 0, on and 1 or paused and 0.86 or 1.18
     pulse.turn.t = paused and 0 or math.rad(on and 40 or 60)
@@ -1579,7 +1541,7 @@ local function reveal(now)
         elseif inside then
             piece.since = piece.since or now -- a quick pass does not count
             if now - piece.since >= 0.08 then piece.near = true end
-            moving = true
+            ui.moving = true
         end
         if not inside or piece.near then piece.since = nil end
         local held = menu.open and (piece.zone == "bottom") == menu.up or drag and piece.zone == timeline.zone
@@ -1604,7 +1566,7 @@ local function frame()
     local dt = clamp(now - last, 0.001, 0.034)
     last = now
     if not C or W < 1 then return end
-    moving = false
+    ui.moving = false
     if not seek.busy and not drag then state.time = mp.get_property_number("time-pos") or state.time end
 
     local still = kept.hits and now - kept.at < 0.1
@@ -1653,7 +1615,7 @@ local function frame()
         draw_line()
         for _, piece in ipairs(pieces) do if not piece.timeline then draw_piece(piece, dt, now) end end
         kept.at, kept.hits = now, nil
-        if not moving and not (hover and hover.seg) and not menu.open then kept.out, kept.hits = { unpack(out) }, { unpack(hits) } end
+        if not ui.moving and not (hover and hover.seg) and not menu.open then kept.out, kept.hits = { unpack(out) }, { unpack(hits) } end
     end
     layout_preview(dt)
     local first_plate = #out + 1
@@ -1683,7 +1645,7 @@ local function frame()
         -- from when this frame was due, or every frame would come a little later than the screen
         due = math.max(due + period, now)
     end
-    if not moving and not drag and now > stay then return end
+    if not ui.moving and not drag and now > stay then return end
     ticker.timeout = math.max(0, due - sent)
     ticker:resume()
 end
@@ -1691,16 +1653,11 @@ end
 ticker = mp.add_timeout(1, frame)
 ticker:kill()
 
--- display-fps is the slowest screen that the window touches, and can be the wrong one of two.
--- What mpv measures while it plays is right then.
 local measured
 local checked = -1
 local function find_period()
     checked = mp.get_time()
-    local fps = mp.get_property_number("display-fps", 60)
-    measured = mp.get_property_number("estimated-display-fps") or measured -- none while paused
-    if measured and measured > fps * 1.1 then fps = measured end
-    period = 1 / clamp(fps, 24, 240)
+    period, measured = ui.period(measured)
 end
 
 wake = function(seconds, pointer)
@@ -1769,10 +1726,28 @@ local conf = mp.command_native({ "expand-path", "~~/script-opts/expressive-osc.c
 local conf_stamp
 local system = { font = nil, color = nil }
 
+publish = function()
+    if not C then return end
+    local top = timeline and timeline.zone == "top" and 94 or 48
+    -- A horizontal volume bar is centred. Narrow windows need the next row.
+    if c.volume == "top" and W < 992 * S then top = above() + 48 end
+    local message = top
+    if menu.open and not menu.up then
+        local _, tall = menu_size()
+        message = math.max(top, above() + tall / S + 8)
+    end
+    mp.set_property_native("user-data/expressive-osc/ui", {
+        version = 1, dir = mp.get_script_directory(), font = draw.font, colors = C, scale = S,
+        w = W, h = H, top = top, message = message, bottom = c.volume == "bottom" and 158 or 104,
+        left = c.volume == "left" and 60 or 12, right = c.volume == "right" and 60 or 12,
+    })
+end
+
 local function apply_look()
     C = color.palette(c.accent ~= "auto" and color.hex(c.accent) or system.color or accent.fallback)
     draw.font = c.font ~= "auto" and c.font or system.font or mp.get_property("osd-font", "sans-serif")
     layout_key = nil
+    publish()
     wake()
 end
 
@@ -1789,6 +1764,7 @@ local function resize()
     W, H = w, h
     HIDPI = state["display-hidpi-scale"] or 1
     S = clamp(W / HIDPI / 1000, 1, 1.2) * HIDPI * c.size / 100
+    publish()
     wake()
 end
 
@@ -1902,13 +1878,14 @@ mp.register_event("end-file", function()
     close_menu()
 end)
 mp.register_event("shutdown", function()
+    mp.set_property_native("user-data/expressive-osc/ui", false)
     mp.del_property("user-data/expressive-osc")
     if picture.file then os.remove(picture.file) end
 end)
 
 local pointed = 0 -- when the pointer moved last
-mp.observe_property("mouse-pos", "native", function(_, pos)
-    if not pos then return end
+local function pointer(_, pos)
+    if panel or not pos then return end
     local inside = pos.hover or drag or volume.drag
     -- mpv says 0, 0 before the pointer has ever been in the window
     if inside and (mouse or pos.x ~= 0 or pos.y ~= 0) then
@@ -1927,6 +1904,23 @@ mp.observe_property("mouse-pos", "native", function(_, pos)
     local now = mp.get_time()
     wake(now - pointed < 0.02 and 0.02 or nil, true)
     pointed = now
+end
+mp.observe_property("mouse-pos", "native", pointer)
+
+-- A script panel owns the pointer and keyboard until it closes.
+mp.observe_property("user-data/expressive-osc/panel", "native", function(_, owner)
+    if not owner and not panel then return end
+    panel = owner
+    if panel then
+        close_menu()
+        menu.h:set(0)
+        if drag then stop_drag() end
+        held, pressed, drag, volume.drag, hover, mouse = false, nil, false, nil, nil, nil
+        bind()
+    else
+        pointer(nil, mp.get_property_native("mouse-pos"))
+    end
+    wake()
 end)
 
 mp.register_script_message("thumbfast-info", function(json)

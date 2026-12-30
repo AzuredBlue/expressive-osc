@@ -1,7 +1,7 @@
 -- Shapes, icons and text as ASS events.
 
 local mp = require "mp"
-local color = require "color"
+local color = type(...) == "table" and ... or require "color"
 
 local draw = {}
 local K = 1 - 0.5522848 -- from the corner to the control point of a quarter circle
@@ -303,7 +303,7 @@ local fitted = {}
 function draw.fit(text, size, weight, most)
     local width = draw.width(text, size, weight)
     if width <= most then return text, width end
-    local key = ("%s|%.1f|%d"):format(text, size, most)
+    local key = ("%s|%.1f|%d|%d|%s"):format(draw.font, size, weight or 500, most, text)
     if not fitted[key] then
         local letters = {}
         for letter in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do letters[#letters + 1] = letter end
