@@ -1177,11 +1177,11 @@ local function layout_preview(dt)
         return
     end
 
-    -- rises a moment before it would touch, and comes down when there is room again
+    -- Goes by where the card will be in a moment: it rises before it would touch, and is down as soon as there is room.
     local speed = p > 0.1 and thumb.x and (card.x - thumb.x) / dt or 0
     thumb.x, thumb.speed = card.x, lerp(thumb.speed or 0, speed, 1 - math.exp(-dt * 30))
-    local ahead, air = thumb.speed * 0.08, (thumb.up.t > 0 and 16 or 8) * S
-    local from, to, highest = card.x + math.min(0, ahead) - air, card.x + card.w + math.max(0, ahead) + air, line_y
+    local at, air = card.x + thumb.speed * 0.08, 6 * S
+    local from, to, highest = at - air, at + card.w + air, line_y
     local function avoid(x, y, w) if x and x < to and x + w > from then highest = math.min(highest, y - 8 * S) end end
     if last_row then
         for _, piece in ipairs(pieces) do if piece.zone == "bottom" and not piece.timeline then avoid(place(piece, true)) end end

@@ -30,7 +30,7 @@ local function defaults()
         ["top-left"] = { { "previous", "next" }, { "title" } },
         ["top-center"] = {},
         ["top-right"] = { { "minimize", "maximize", "close" } },
-        ["bottom-left"] = { { "elapsed", "remaining" } },
+        ["bottom-left"] = { { "elapsed", "duration" } },
         ["bottom-center"] = {},
         ["bottom-right"] = { { "subtitles", "audio", "video", "quality" }, { "fullscreen" } },
         ["timeline-shows"] = { chapters = true, opening = true, ending = true, thumbnail = true },
