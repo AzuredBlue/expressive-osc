@@ -21,17 +21,62 @@ function ui.period(measured)
     return 1 / clamp(fps, 24, 240), measured
 end
 
-local spent = 0
-function ui.next_frame(paused, period, due, now, sent)
+-- mpv takes the layers at one moment of each refresh, and only its display thread knows when. That thread answers this
+-- right after that moment, or at once while it has nothing to do.
+local function ask()
+    mp.get_property_native("display-names")
+    return mp.get_time()
+end
+
+local phase, asked = nil, -1
+local need = 0.001 -- from when a frame is due until mpv has it, with room for a slow one
+local AHEAD = 0.0014
+local drawn, spent = 0, 0
+-- Paused, mpv draws when it is asked to. Who asks a moment too early waits for another whole refresh, unless
+-- something wakes the display thread again. So a frame comes early, and this gives the exact beat.
+local beat = mp.add_timeout(1, function()
+    drawn = mp.get_time()
+    ask()
+end)
+beat:kill()
+function ui.hush() beat:kill() end -- a seek begins, or nothing is left to draw: nobody may wait for the display then
+
+-- When the next frame is due. `sent` is when mpv had this one. `busy` is while mpv seeks: then it must not wait for its display.
+function ui.next_frame(paused, period, due, now, sent, busy)
+    need = math.min(math.max(sent - due, need * (1 - 0.9 * period)), period * 0.75) -- forgets a slow one within some seconds
     if paused then
-        -- A paused mpv draws once per refresh at most, and who asks a moment too early waits for
-        -- another whole one: 90 pictures per second instead of 180. So a little slower than the screen.
-        spent = math.min(sent - now, spent * 1.05 + 0.00001)
-        return sent - spent + period + 0.0002
-    else
-        -- from when this frame was due, or every frame would come a little later than the screen
-        return math.max(due + period, now)
+        beat:kill()
+        if busy then
+            spent = math.min(sent - now, spent * 1.05 + 0.00001)
+            return sent - spent + period + 0.0002
+        end
+        local at = math.max(drawn + period + 0.00003, sent + 0.0001)
+        beat.timeout = math.max(0, at - mp.get_time())
+        beat:resume()
+        return at + period - need - 0.0005
     end
+    if not busy and now - asked > 1 then
+        asked = now
+        phase = mp.get_property_bool("display-sync-active") and ask() or nil -- else mpv draws with the pictures of the video
+    end
+    -- from when this frame was due, or every frame would come a little later than the screen
+    due = math.max(due + period, now)
+    if phase then
+        -- Shortly before that moment, so that every picture shows one new step, and a fresh one. A little nearer each time.
+        local off = (phase - need - AHEAD - due + period / 2) % period - period / 2
+        due = due + clamp(off, -period / 8, period / 8)
+    end
+    return due
+end
+
+-- When the first frame after a rest is due: on the same beat, if it is still known. And from when on it moves, so that it shows a step.
+function ui.first_frame(paused, period, due, now, last)
+    due = math.max(due, now)
+    if not paused and phase and now - phase <= 10 then
+        local off = (phase - need - AHEAD - due) % period
+        if off < period - AHEAD then due = due + off end -- or there is just enough time left
+    end
+    return due, math.max(last, due - math.max(period, 0.011))
 end
 
 -- The old text goes, then the new one comes.

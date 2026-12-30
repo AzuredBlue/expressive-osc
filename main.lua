@@ -258,6 +258,7 @@ local seek = { busy = false }
 local function seek_to(t, fast)
     state.time = t
     seek.busy, seek.fast, seek.at = true, fast, mp.get_time()
+    ui.hush()
     mp.commandv("seek", t, fast and "absolute+keyframes" or "absolute+exact")
     seek.timer:kill()
     seek.timer:resume()
@@ -569,6 +570,7 @@ local function flush()
     add("ignore")
     mp.command(table.concat(batch, "", 1, filled))
     filled = 0
+    return true
 end
 
 -- An empty layer stays: after a removal mpv needs 6 ms to set it up again.
@@ -1663,12 +1665,14 @@ local function frame()
     show(plates, first_plate, first_track - 1)
     show(track, first_track, first_card - 1)
     show(cards, first_card, #out)
-    flush()
+    local changed = flush()
     ticker:kill()
     local sent = mp.get_time()
-    due = ui.next_frame(state.pause, period, due, now, sent)
-    if not ui.moving and not drag and now > stay then return end
-    ticker.timeout = math.max(0, due - sent)
+    local last_one = not ui.moving and not drag and now > stay
+    if last_one and not (changed and state.pause) then return end
+    due = ui.next_frame(state.pause, period, due, now, sent, drag or seek.busy)
+    if last_one then return end
+    ticker.timeout = math.max(0, due - mp.get_time())
     ticker:resume()
 end
 
@@ -1686,8 +1690,8 @@ wake = function(seconds, pointer)
     if not pointer then kept.at = 0 end
     stay = math.max(stay, mp.get_time() + (seconds or 0))
     if not ticker:is_enabled() then
-        last = math.max(last, mp.get_time() - 0.008)
         if mp.get_time() > checked + 1 then find_period() end
+        due, last = ui.first_frame(state.pause, period, due, mp.get_time(), last)
         ticker.timeout = math.max(0, due - mp.get_time())
         ticker:resume()
     end

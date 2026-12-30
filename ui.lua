@@ -14,10 +14,16 @@ local name = mp.get_script_name()
 local appear = ui.spring(0, 330, 27, 0.005)
 local width, height = ui.spring(0, 330, 27, 0.05), ui.spring(0, 330, 27, 0.05)
 local down = ui.spring(0, 260, 24, 0.05) -- moves like the title, which pushes all out of its corner
-local paint, alarm, ticker, last, period, panel
+local paint, alarm, ticker, period, panel
+local last = 0
 local current, swap
 local checked, due, paused = -1, 0
 local lines, above, captured
+local seeking
+local function sought(_, now)
+    seeking = now
+    if now then ui.hush() end
+end
 local function put(event) lines[#lines + 1] = event end
 -- For the parts that change often: they are sent alone when paint returns true, and the rest stays as it is.
 local function put_above(event) above[#above + 1] = event end
@@ -45,9 +51,9 @@ local function frame()
     if not paint(put, theme, w, h, dt, p, math.max(0, math.min(1, p)), put_above) then update(overlay, lines, w, h) end
     if panel then update(top, above, w, h) end
     local sent = mp.get_time()
-    due = ui.next_frame(paused, period, due, now, sent)
+    due = ui.next_frame(paused, period, due, now, sent, seeking)
     if ui.moving then
-        ticker.timeout = math.max(0, due - sent)
+        ticker.timeout = math.max(0, due - mp.get_time())
         ticker:resume()
     end
 end
@@ -62,7 +68,7 @@ function ui.redraw()
         checked = now
         period, paused = ui.period(), mp.get_property_bool("pause")
     end
-    last = now - 0.008
+    due, last = ui.first_frame(paused, period, due, now, last)
     ticker.timeout = math.max(0, due - now)
     ticker:resume()
 end
@@ -77,8 +83,10 @@ end
 function ui.clear()
     if not paint then return end
     ticker:kill()
+    ui.hush()
     if alarm then alarm:kill() alarm = nil end
     mp.unobserve_property(changed)
+    mp.unobserve_property(sought)
     update(overlay, {}, overlay.res_x, overlay.res_y)
     if panel then update(top, {}, overlay.res_x, overlay.res_y) end
     if panel then
@@ -94,7 +102,9 @@ end
 local function show(fn)
     local first = not paint
     paint, appear.t = fn, 1
-    if first then mp.observe_property("user-data/expressive-osc/ui", "native", changed)
+    if first then
+        mp.observe_property("seeking", "bool", sought)
+        mp.observe_property("user-data/expressive-osc/ui", "native", changed)
     else ui.redraw() end
 end
 
