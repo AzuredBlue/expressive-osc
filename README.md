@@ -3,6 +3,8 @@
 Material 3 Expressive controls for [mpv](https://mpv.io), in the accent color of your
 desktop. 
 
+![The controls in use: play button, timeline with previews, dragging, the subtitle, audio and episode menus, and seeking with keys](https://raw.githubusercontent.com/AzuredBlue/expressive-osc/media/demo.webp)
+
 ## Install
 
 1. Put this folder into `scripts/` of the mpv config folder.
@@ -13,9 +15,8 @@ desktop.
        border=no
        video-sync=display-resample
 
-4. To pause with the right button, put `MBTN_RIGHT cycle pause` into `input.conf`.
-
-[thumbfast](https://github.com/po5/thumbfast) adds pictures to the timeline.
+[thumbfast](https://github.com/po5/thumbfast) adds pictures to the timeline. Without it, the
+timeline shows the time and the chapter.
 [mpv-oped](https://github.com/AzuredBlue/mpv-oped) finds openings and endings that the file
 does not mark, and its skip button is drawn by these controls.
 
