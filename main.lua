@@ -96,6 +96,8 @@ end
 
 -- The segments of a piece that are on screen now.
 local function visible(piece)
+    -- Only a layout change or dropping a segment changes the group boundaries.
+    if piece.list then return piece.list end
     local list = {}
     for _, seg in ipairs(piece.segs) do
         if not seg.dropped and (not seg.item.when or seg.item.when()) then list[#list + 1] = seg end
@@ -105,6 +107,7 @@ local function visible(piece)
         seg.last = i == #list or list[i + 1].group ~= seg.group
         seg.gap = i == 1 and 0 or seg.first and 9 or 3
     end
+    piece.list = list
     return list
 end
 
@@ -120,6 +123,7 @@ local has_row = false
 local function fit()
     local row = {}
     for _, piece in ipairs(pieces) do
+        piece.list = nil
         for _, seg in ipairs(piece.segs) do
             seg.dropped = nil
             if not seg.item.when or seg.item.when() then set_width(seg) end
@@ -135,12 +139,16 @@ local function fit()
         if side.center > 0 then return 2 * math.max(side.left, side.right) + side.center end
         return side.left + side.right
     end
-    local room = W / S - 24
+    local room, need = W / S - 24, needed()
     for _, name in ipairs(DROP) do
+        if need <= room then break end
         for _, piece in ipairs(row) do
             for _, seg in ipairs(piece.segs) do
-                if needed() <= room then break end
-                if seg.name == name or name == "button" and seg.name:match("^button%-") then seg.dropped = true end
+                if need <= room then break end
+                if seg.name == name or name == "button" and seg.name:match("^button%-") then
+                    seg.dropped, piece.list = true, nil
+                    need = needed()
+                end
             end
         end
     end
@@ -577,11 +585,11 @@ local function segment_hits(piece, list, x, y, w, h)
 end
 
 local function draw_piece(piece, dt, now)
+    local p = piece.p.x
+    if p <= 0.004 then return end
     local list = visible(piece)
     local x, y, w, h = place(piece, true)
     if not x then return end
-    local p = piece.p.x
-    if p <= 0.004 then return end
     if piece.zone == "top" then
         y = -(1 - math.min(p, 1.12)) * 60 * S
         local a = clamp(p * 8, 0, 1)
