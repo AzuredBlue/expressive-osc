@@ -466,7 +466,8 @@ local function drag_to(t)
     local speed = math.abs(t - from.t) / clamp(now - from.now, 0.05, 0.2)
     if now - from.now > 0.1 then seek.from = { t = t, now = now } end
     seek.moved = now
-    seek_to(t, speed > 30) -- slowly, every single frame can be shown
+    if speed > 30 then seek.raced = now end
+    seek_to(t, now - (seek.raced or 0) < 0.12) -- slowly, every single frame can be shown. Not just for turning around
 end
 
 local buttons_bound, wheel_bound = false, false
@@ -776,15 +777,17 @@ local function jump_text()
 end
 
 -- The timeline and the card of the preview as one shape, with round inner corners between them.
-local function joined(card, x, y, w, h)
+local function joined(card, x, y, w, h, solid)
     local top = timeline.zone == "top"
     local near, far = top and y + h or y, top and y or y + h -- edges of the timeline: at the card, and away from it
     local tip = top and card.y + card.h or card.y
     local loose = 1 - clamp(card.up / 6, 0, 1)
     local round = math.min(14 * S, math.abs(tip - near) / 2)
-    if card.x - x >= 30 * S and x + w - card.x - card.w >= 30 * S then
+    local foot = math.min(12 * S * loose, math.abs(tip - near) / 2) -- or it stands above a card that is nearly gone
+    if solid and card.x - x >= 30 * S and x + w - card.x - card.w >= 30 * S then
+        -- (not while they fade: two shapes would show where they overlap)
         -- away from the ends the long plate stays as it is, and only the small part on it is drawn anew
-        local f, inside = 12 * S * loose, near + (top and -4 or 4) * S
+        local f, inside = foot, near + (top and -4 or 4) * S
         local x0, x1 = card.x, card.x + card.w
         return draw.rect(x, y, w, h, 18 * S), draw.rounded({ { x0 - f - 1, inside, 0 }, { x0 - f - 1, near, 0 }, { x0, near, f },
             { x0, tip, round }, { x1, tip, round }, { x1, near, f }, { x1 + f + 1, near, 0 }, { x1 + f + 1, inside, 0 } })
@@ -793,7 +796,7 @@ local function joined(card, x, y, w, h)
     local function shoulder(at, side, first)
         local u = math.abs(side - at)
         if u < 0.5 then return end
-        local outer, inner = { at, near, math.min(18 * S, 0.6 * u) }, { side, near, math.min(12 * S, 0.4 * u) * loose }
+        local outer, inner = { at, near, math.min(18 * S, 0.6 * u) }, { side, near, math.min(foot, 0.4 * u) }
         p[#p + 1] = first and outer or inner
         p[#p + 1] = first and inner or outer
     end
@@ -818,7 +821,7 @@ local function draw_timeline(dt, now)
     if card and card.joined then
         put(draw.shadow(draw.rect(x, y, w, h, 18 * S), a, 5 * S))
         put(draw.shadow(draw.rect(card.x, card.y, card.w, card.h, 14 * S), a, 5 * S))
-        local whole, part = joined(card, x, y, w, h)
+        local whole, part = joined(card, x, y, w, h, a == 1)
         put(draw.shape(whole, C.surface, a))
         if part then put(draw.shape(part, C.surface, a)) end
     else plate(x, y, w, h, 18 * S, a) end
@@ -917,7 +920,7 @@ local function draw_timeline(dt, now)
         put(draw.text(jump_text(), at + 11 * S, middle, 16 * S, C.surface, b, { an = 4, weight = 600 }))
     end
 
-    if timeline.p.x > 0.3 and timeline.want then -- not when only a key has opened it
+    if timeline.want then -- not when only a key has opened it
         add_hit(x, y, x + w, y + h, { id = "timeline", timeline = true })
         -- so does the bottom edge of the screen
         if timeline.zone == "bottom" then add_hit(0, H - 10 * S, W, H, { id = "timeline", timeline = true }) end
@@ -928,9 +931,15 @@ end
 -- thumbfast hands over its picture, so that the corners can be rounded before mpv draws it.
 local picture = { file = nil, w = 0, h = 0 }
 local function place_picture()
-    if not picture.time or not picture.file or picture.x == picture.at_x and picture.y == picture.at_y then return end
-    picture.at_x, picture.at_y, picture.drawn = picture.x, picture.y, true
-    local w, h = picture.w, picture.h
+    if not picture.time or not picture.file then return end
+    local w, h = picture.w, math.min(picture.h, math.floor(picture.room / picture.scale))
+    if h < 1 then
+        if picture.drawn then send("overlay-remove", picture.id) end
+        picture.drawn, picture.at_x = false, nil
+        return
+    end
+    if picture.x == picture.at_x and picture.y == picture.at_y and h == picture.at_h then return end
+    picture.at_x, picture.at_y, picture.at_h, picture.drawn = picture.x, picture.y, h, true
     local command = { "overlay-add", picture.id, picture.x, picture.y, picture.file, 0, "bgra", w, h, w * 4 }
     if picture.scale ~= 1 then
         command[#command + 1] = math.floor(w * picture.scale)
@@ -939,9 +948,9 @@ local function place_picture()
     send((unpack or table.unpack)(command))
 end
 
-local function show_picture(time, x, y)
+local function show_picture(time, x, y, room)
     if time then
-        picture.x, picture.y = x, y
+        picture.x, picture.y, picture.room = x, y, room or math.huge -- what does not fit is cut off below
         local key = ("%.1f"):format(time)
         if key ~= picture.time then
             picture.time = key
@@ -1174,7 +1183,7 @@ end
 -- then it stands above them.
 local function layout_preview(dt)
     thumb.card = nil
-    local want = timeline and thumb.time ~= nil and timeline.p.x > 0.5 and state.duration
+    local want = timeline and thumb.time ~= nil and state.duration
         and not (c.volume == "bottom" and volume.a > 0) -- they would share a place
     thumb.p.t = want and 1 or 0
     thumb.p:step(dt)
@@ -1246,10 +1255,11 @@ local function draw_preview()
     else
         put(draw.text(card.clock, x + w / 2, base, TEXT * S, C.ink, a))
     end
-    -- mpv cannot fade a picture, so it waits until its card has nearly arrived. thumbfast looks for it meanwhile.
-    if card.picture and card.want then
-        local left = p > 0.85 and math.floor(x + 4 * S + 0.5)
-        show_picture(thumb.last, left, math.floor((card.top and y + 28 * S or y + 4 * S) + 0.5))
+    -- mpv cannot fade a picture. In a card that grows out of the timeline it comes up with it, otherwise
+    -- it waits until the card has nearly arrived. thumbfast looks for it meanwhile.
+    if card.picture and (card.want or card.joined and picture.drawn) then
+        local left = (card.joined or p > 0.85) and math.floor(x + 4 * S + 0.5)
+        show_picture(thumb.last, left, math.floor((card.top and y + 28 * S or y + 4 * S) + 0.5), card.joined and (timeline.p.x > 0.5 and h - 32 * S or 0))
     else show_picture() end
 end
 
