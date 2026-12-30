@@ -713,17 +713,14 @@ local function draw_piece(piece, dt, now)
     if p > 0.3 then segment_hits(piece, list, x, y, w, h) end
 end
 
--- The same few hundred heights recur along the wave. Keep the original
--- two decimals, leaving halfway cases to the formatter.
+-- The same few hundred heights recur along the wave.
 local coords, count = {}, 0
 local function coord(x)
-    local scaled = x * 100
-    local i = math.floor(scaled + 0.5)
-    if i - scaled == 0.5 or i == 0 then return ("%.2f"):format(x) end
+    local i = math.floor(x * draw.fine + 0.5)
     local text = coords[i]
     if not text then
         if count > 8192 then coords, count = {}, 0 end
-        text = ("%.2f"):format(x)
+        text = ("%d"):format(i)
         coords[i], count = text, count + 1
     end
     return text
@@ -1342,7 +1339,7 @@ local function draw_menu(dt)
     local list_top = top + 44 * S
     -- rows that scroll keep to the round corners at the bottom
     local list_end = math.max(list_top, math.min(y + h, top + tall) - 6 * S)
-    local rows = "\\clip(" .. draw.standing(cx0, math.min(math.max(y + 6 * S, list_top), list_end), math.max(1, cx1 - cx0),
+    local rows = "\\clip(5," .. draw.standing(cx0, math.min(math.max(y + 6 * S, list_top), list_end), math.max(1, cx1 - cx0),
         math.max(1, list_end - math.max(y + 6 * S, list_top)), 14 * S, 0) .. ")"
     if menu.open then add_hit(x, y, x + w, y + h, { id = "menu", menu = true }) end
     if #menu.rows == 0 then
@@ -1411,8 +1408,8 @@ local function draw_pulse(dt, now)
         local cos, sin = math.cos(angle), math.sin(angle)
         local r = lerp(46 * (1 + 0.07 * math.cos(9 * (angle - pulse.turn.x))), 40 / (cos ^ 4 + sin ^ 4) ^ 0.25, m)
         local cmd = i == 1 and "m " or i == 2 and "l " or ""
-        outer[i] = ("%s%.2f %.2f"):format(cmd, cx + (r + 5) * cos * sx, cy + (r + 5) * sin * sy)
-        local point = ("%.2f %.2f"):format(cx + r * cos * sx, cy + r * sin * sy)
+        outer[i] = ("%s%d %d"):format(cmd, (cx + (r + 5) * cos * sx) * draw.fine, (cy + (r + 5) * sin * sy) * draw.fine)
+        local point = ("%d %d"):format((cx + r * cos * sx) * draw.fine, (cy + r * sin * sy) * draw.fine)
         inner[i] = cmd .. point
         back[109 - i] = (i == 108 and "m " or i == 107 and "l " or "") .. point
     end

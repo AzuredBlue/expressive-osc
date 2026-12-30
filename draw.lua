@@ -5,6 +5,10 @@ local color = require "color"
 
 local draw = {}
 local K = 1 - 0.5522848 -- from the corner to the control point of a quarter circle
+-- Paths are in whole 16ths of a pixel (\p5): shorter and faster to write, and mpv reads them again for every picture.
+-- %d cuts the rest off, so half of one is added before.
+local FINE = 16
+draw.fine = FINE
 
 local function clamp(x, a, b) return math.max(a, math.min(b, x)) end
 
@@ -23,44 +27,48 @@ function draw.rect(x, y, w, h, l, r)
     local slot = math.floor(x * 7 + y * 13 + w * 31 + h * 3) % 1024
     local prev = rects[slot]
     if prev and prev.x == x and prev.y == y and prev.w == w and prev.h == h and prev.l == l and prev.r == r then return prev.path end
+    local key = { x = x, y = y, w = w, h = h, l = l, r = r }
+    x, y, w, h, l, r = x * FINE + 0.5, y * FINE + 0.5, w * FINE, h * FINE, l * FINE, r * FINE
     local x2, y2, a, b = x + w, y + h, l * K, r * K
-    local path = ("m %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f "
-        .. "l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f "):format(
+    local path = ("m %d %d l %d %d b %d %d %d %d %d %d l %d %d b %d %d %d %d %d %d "
+        .. "l %d %d b %d %d %d %d %d %d l %d %d b %d %d %d %d %d %d "):format(
         x + l, y, x2 - r, y, x2 - b, y, x2, y + b, x2, y + r,
         x2, y2 - r, x2, y2 - b, x2 - b, y2, x2 - r, y2,
         x + l, y2, x + a, y2, x, y2 - a, x, y2 - l,
         x, y + l, x, y + a, x + a, y, x + l, y)
-    rects[slot] = { x = x, y = y, w = w, h = h, l = l, r = r, path = path }
+    key.path = path
+    rects[slot] = key
     return path
 end
 
 -- The same, standing up: the corners at the bottom and the top have their own radius.
 function draw.standing(x, y, w, h, bottom, top)
-    return (draw.rect(y, x, h, w, top, bottom):gsub("(-?[%d.]+) (-?[%d.]+)", "%2 %1"))
+    return (draw.rect(y, x, h, w, top, bottom):gsub("(-?%d+) (-?%d+)", "%2 %1"))
 end
 
 -- A piece of the top edge: it flows into the edge of the window through inverted corners.
 -- left and right say whether the piece touches that side of the window.
 function draw.edge(x0, x1, y, r, f, left, right, width)
-    local up, k = -200, K
-    local p = { ("m %.2f %.2f"):format(left and -200 or x0 - f, up) }
+    x0, x1, y, width, r, f = x0 * FINE + 0.5, x1 * FINE + 0.5, y * FINE + 0.5, width * FINE, r * FINE, f * FINE
+    local up, k, out = -200 * FINE, K, 200 * FINE
+    local p = { ("m %d %d"):format(left and -out or x0 - f, up) }
     local function add(...) p[#p + 1] = (...) end
     if right then
-        add(("l %.2f %.2f l %.2f %.2f"):format(width + 200, up, width + 200, y + f))
-        add(("l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f"):format(width, y + f, width, y + f * k, width - f * k, y, width - f, y))
+        add(("l %d %d l %d %d"):format(width + out, up, width + out, y + f))
+        add(("l %d %d b %d %d %d %d %d %d"):format(width, y + f, width, y + f * k, width - f * k, y, width - f, y))
     else
-        local top = y - draw.edge_height
-        add(("l %.2f %.2f l %.2f %.2f"):format(x1 + f, up, x1 + f, top))
-        add(("b %.2f %.2f %.2f %.2f %.2f %.2f"):format(x1 + f * k, top, x1, top + f * k, x1, top + f))
-        add(("l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f"):format(x1, y - r, x1, y - r * k, x1 - r * k, y, x1 - r, y))
+        local top = y - draw.edge_height * FINE
+        add(("l %d %d l %d %d"):format(x1 + f, up, x1 + f, top))
+        add(("b %d %d %d %d %d %d"):format(x1 + f * k, top, x1, top + f * k, x1, top + f))
+        add(("l %d %d b %d %d %d %d %d %d"):format(x1, y - r, x1, y - r * k, x1 - r * k, y, x1 - r, y))
     end
     if left then
-        add(("l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f"):format(f, y, f * k, y, 0, y + f * k, 0, y + f))
-        add(("l %.2f %.2f"):format(-200, y + f))
+        add(("l %d %d b %d %d %d %d %d %d"):format(f, y, f * k, y, 0, y + f * k, 0, y + f))
+        add(("l %d %d"):format(-out, y + f))
     else
-        local top = y - draw.edge_height
-        add(("l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f"):format(x0 + r, y, x0 + r * k, y, x0, y - r * k, x0, y - r))
-        add(("l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f"):format(x0, top + f, x0, top + f * k, x0 - f * k, top, x0 - f, top))
+        local top = y - draw.edge_height * FINE
+        add(("l %d %d b %d %d %d %d %d %d"):format(x0 + r, y, x0 + r * k, y, x0, y - r * k, x0, y - r))
+        add(("l %d %d b %d %d %d %d %d %d"):format(x0, top + f, x0, top + f * k, x0 - f * k, top, x0 - f, top))
     end
     return table.concat(p, " ")
 end
@@ -71,28 +79,29 @@ function draw.rounded(points)
     local out, n = {}, #points
     for i, p in ipairs(points) do
         local before, after = points[(i - 2) % n + 1], points[i % n + 1]
+        local x, y, round = p[1] * FINE + 0.5, p[2] * FINE + 0.5, p[3] * FINE
         local ax, ay, bx, by = before[1] - p[1], before[2] - p[2], after[1] - p[1], after[2] - p[2]
         local al, bl = math.sqrt(ax * ax + ay * ay), math.sqrt(bx * bx + by * by)
         ax, ay, bx, by = ax / al, ay / al, bx / bl, by / bl
         local angle = math.acos(clamp(ax * bx + ay * by, -1, 1))
-        local cut = p[3] / math.tan(angle / 2)
-        local reach = cut - 4 / 3 * math.tan((math.pi - angle) / 4) * p[3]
-        out[i] = ("%s %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f"):format(i == 1 and "m" or "l",
-            p[1] + ax * cut, p[2] + ay * cut, p[1] + ax * reach, p[2] + ay * reach,
-            p[1] + bx * reach, p[2] + by * reach, p[1] + bx * cut, p[2] + by * cut)
+        local cut = round / math.tan(angle / 2)
+        local reach = cut - 4 / 3 * math.tan((math.pi - angle) / 4) * round
+        out[i] = ("%s %d %d b %d %d %d %d %d %d"):format(i == 1 and "m" or "l",
+            x + ax * cut, y + ay * cut, x + ax * reach, y + ay * reach,
+            x + bx * reach, y + by * reach, x + bx * cut, y + by * cut)
     end
     return table.concat(out, " ") .. " "
 end
 
 function draw.polygon(points)
     local out = {}
-    for i, p in ipairs(points) do out[i] = ("%s%.2f %.2f"):format(i == 1 and "m " or i == 2 and "l " or "", p[1], p[2]) end
+    for i, p in ipairs(points) do out[i] = ("%s%d %d"):format(i == 1 and "m " or i == 2 and "l " or "", p[1] * FINE + 0.5, p[2] * FINE + 0.5) end
     return table.concat(out, " ") .. " "
 end
 
 function draw.shape(path, fill, a, extra)
     if path == "" or a <= 0.004 then return nil end
-    return ("{\\an7\\pos(0,0)\\bord0\\shad0\\1c%s\\1a%s%s\\p1}%s"):format(color.ass(fill), alpha(a), extra or "", path)
+    return ("{\\an7\\pos(0,0)\\bord0\\shad0\\1c%s\\1a%s%s\\p5}%s"):format(color.ass(fill), alpha(a), extra or "", path)
 end
 
 function draw.shadow(path, a, blur)
@@ -172,31 +181,32 @@ end
 
 local traced, paths = {}, {}
 
-local function icon_path(name, x, y, scale, rotation)
+local function icon_path(name, at_x, at_y, scale, rotation)
     local prev = paths[name]
-    if prev and prev.x == x and prev.y == y and prev.scale == scale and prev.rotation == rotation then return prev.path end
+    if prev and prev.x == at_x and prev.y == at_y and prev.scale == scale and prev.rotation == rotation then return prev.path end
     traced[name] = traced[name] or trace(draw.icons[name])
-    local cos, sin = math.cos(rotation) * scale, math.sin(rotation) * scale
+    local cos, sin = math.cos(rotation) * scale * FINE, math.sin(rotation) * scale * FINE
+    local x, y = at_x * FINE + 0.5, at_y * FINE + 0.5
     local out = {}
     for _, line in ipairs(traced[name]) do
         local start = #out
         for i, p in ipairs(line) do
             local dx, dy = p[1] - 12, p[2] - 12
-            out[start + i] = ("l %.2f %.2f"):format(x + dx * cos - dy * sin, y + dx * sin + dy * cos)
+            out[start + i] = ("l %d %d"):format(x + dx * cos - dy * sin, y + dx * sin + dy * cos)
         end
         -- Retrace the line so only the stroke shows.
         for i = #line - 1, 1, -1 do out[#out + 1] = out[start + i] end
         out[start + 1] = "m" .. out[start + 1]:sub(2)
     end
     local path = table.concat(out, " ")
-    paths[name] = { x = x, y = y, scale = scale, rotation = rotation, path = path }
+    paths[name] = { x = at_x, y = at_y, scale = scale, rotation = rotation, path = path }
     return path
 end
 
 function draw.icon(name, x, y, scale, rotation, ink, a, extra)
     if a <= 0.004 then return nil end
     local c, t = color.ass(ink), alpha(a)
-    return ("{\\an7\\pos(0,0)\\shad0\\bord%.2f\\1c%s\\3c%s\\1a%s\\3a%s%s\\p1}%s"):format(
+    return ("{\\an7\\pos(0,0)\\shad0\\bord%.2f\\1c%s\\3c%s\\1a%s\\3a%s%s\\p5}%s"):format(
         0.9 * scale, c, c, t, t, extra or "", icon_path(name, x, y, scale, rotation))
 end
 
