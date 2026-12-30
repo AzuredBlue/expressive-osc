@@ -852,10 +852,26 @@ end
 -- Half of the gap between two chapters.
 local function air(seg, other) return not other and 0 or (seg.hot or other.hot) and 2.5 * S or 1.5 * S end
 
+-- The segments of the timeline: chapters, or only what the settings ask for.
+local function timeline_parts()
+    if timeline.chapters ~= chapters then
+        local shows, list = c["timeline-shows"], {}
+        for _, chapter in ipairs(chapters) do
+            local hot = chapter.kind and shows[chapter.kind]
+            local last = list[#list]
+            if shows.chapters or hot or not last or last.hot then list[#list + 1] = { from = chapter.from, to = chapter.to, hot = hot }
+            else last.to = chapter.to end
+        end
+        timeline.chapters, timeline.parts = chapters, list
+    end
+    return timeline.parts
+end
+
 local function draw_timeline(dt, now)
     local x, y, w, h = place(timeline)
     local a = clamp(timeline.p.x, 0, 1)
     local duration = state.duration
+    if a <= 0.004 and jump.step == 0 then head:set(state.time or 0) end -- or it runs there from where it was last seen
     if a <= 0.004 or not duration or duration <= 0 then return end
     y = y + (1 - a) * (timeline.zone == "top" and -12 or 12) * S
     local card = thumb.card
@@ -927,17 +943,7 @@ local function draw_timeline(dt, now)
             * math.sin((px - left) / S / 46 * 2 * math.pi - wave.phase)
     end
 
-    if timeline.chapters ~= chapters then
-        local shows, list = c["timeline-shows"], {}
-        for _, chapter in ipairs(chapters) do
-            local hot = chapter.kind and shows[chapter.kind]
-            local last = list[#list]
-            if shows.chapters or hot or not last or last.hot then list[#list + 1] = { from = chapter.from, to = chapter.to, hot = hot }
-            else last.to = chapter.to end
-        end
-        timeline.chapters, timeline.parts = chapters, list
-    end
-    local segs = timeline.parts
+    local segs = timeline_parts()
     local at = thumb.time
     local paths = { track = {}, track_hot = {}, primary = {}, play_hot = {} }
     local longest, cover = 0, nil
@@ -1489,11 +1495,42 @@ end
 local function draw_line()
     local shown = c["progress-line"] == "always" or c["progress-line"] == "window" and not state.fullscreen
     if not shown or not state.duration or state.duration <= 0 then return end
-    local a = 1 - (timeline and clamp(timeline.p.x, 0, 1) or 0)
-    local h = math.max(4, math.floor(4 * S + 0.5))
-    local at = math.floor(W * clamp((state.time or 0) / state.duration, 0, 1))
-    put(draw.shape(draw.rect(0, H - h, at, h, 0, h / 2), C.primary, a))
-    put(draw.shape(draw.rect(at + h, H - h, W - at - h, h, h / 2, 0), C.track, a))
+    -- It leaves through the edge before the timeline is there, and comes back after it. All in whole pixels: it stands
+    -- there for hours, and what has not moved a pixel is not sent again.
+    local away = timeline and clamp(2 * timeline.p.x, 0, 1) or 0
+    if away == 1 then return end
+    local function px(n) return math.max(1, math.floor(n * S + 0.5)) end
+    local rim, tall = px(2), px(4)
+    local y = H - math.floor((1 - away) * (rim + tall) + 0.5)
+    -- the times stand where the timeline has them
+    local function X(t) return math.floor(22 * S + (W - 44 * S) * clamp(t / state.duration, 0, 1) + 0.5) end
+    local now = X(state.time or 0)
+    local paths = { primary = {}, ink = {}, track = {}, hot = {} }
+    local function bar(from, to, played, rest)
+        local stop, start = math.min(to, now), math.max(from, now + tall)
+        if stop > from then
+            table.insert(paths[played], draw.rect(from, 0, stop - from, tall, from > 0 and tall / 2 or 0, stop < W and tall / 2 or 0))
+        end
+        if to - start > tall then
+            table.insert(paths[rest], draw.rect(start, 0, to - start, tall, start > 0 and tall / 2 or 0, to < W and tall / 2 or 0))
+        end
+    end
+    local parts, from = timeline and timeline_parts() or {}, 0
+    for i, part in ipairs(parts) do
+        if part.hot then
+            local x0, x1 = i == 1 and 0 or X(part.from), i == #parts and W or X(part.to)
+            if x0 - px(3) > from then bar(from, x0 - px(3), "primary", "track") end
+            bar(x0, x1, "ink", "hot")
+            from = x1 + px(3)
+        end
+    end
+    if from < W then bar(from, W, "primary", "track") end
+    put(draw.shape(draw.rect(0, 0, W, rim + tall, 0), C.surface, 1, nil, 0, y))
+    -- what is ahead of an ending must not look as if it had been watched
+    local fills = { primary = C.primary, ink = C.ink, track = C.track, hot = color.mix(C.track, C.track_hot, 0.5) }
+    for name, list in pairs(paths) do
+        if #list > 0 then put(draw.shape(table.concat(list), fills[name], 1, nil, 0, y + rim)) end
+    end
 end
 
 -- Frame ----------------------------------------------------------------------
