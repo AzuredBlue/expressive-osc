@@ -106,6 +106,11 @@ local function visible(piece)
         seg.first = i == 1 or list[i - 1].group ~= seg.group
         seg.last = i == #list or list[i + 1].group ~= seg.group
         seg.gap = i == 1 and 0 or seg.first and 9 or 3
+        if not seg.placed then
+            seg.placed = true
+            seg.l:set(seg.first and seg.height / 2 or 4)
+            seg.r:set(seg.last and seg.height / 2 or 4)
+        end
     end
     piece.list = list
     return list
@@ -174,14 +179,14 @@ end
 -- Distances from the bottom and the top edge, to stay clear of the controls.
 local function below()
     if not timeline or timeline.zone == "top" then return has_row and 60 or 16 end
-    return (has_row and 102 or 56) - (last_row and 4 or 0)
+    return (has_row and 104 or 56) - (last_row and 4 or 0)
 end
 local function above() return timeline and timeline.zone == "top" and 96 or 52 end
 
 -- Where a piece rests: x, y, width, height.
 local function place(piece, animated)
     if piece.timeline then
-        local up = last_row and 8 or has_row and 58 or 12
+        local up = last_row and 8 or has_row and 60 or 12
         return 12 * S, piece.zone == "top" and 50 * S or H - (up + 36) * S, W - 24 * S, 36 * S
     end
     local list = visible(piece)
@@ -207,7 +212,7 @@ local function place(piece, animated)
     end
     total = total - 8 * S
     local x = piece.side == "left" and 12 * S or piece.side == "right" and W - 12 * S - total or (W - total) / 2
-    return x + before, H - (last_row and 90 or 52) * S, w, h
+    return x + before, H - (last_row and 92 or 52) * S, w, h
 end
 
 -- Playback -------------------------------------------------------------------
@@ -320,7 +325,7 @@ local hits = {}            -- what can be clicked, the topmost last
 local hover, pressed       -- entries of hits
 local held, drag = false, false -- whether the button is down, and on the timeline
 local tip = { p = spring(0, 360, 32), since = 0 }
-local thumb = { p = spring(0, 300, 32), up = spring(0, 500, 44), info = nil }
+local thumb = { p = spring(0, 300, 32), up = spring(0), info = nil }
 local head = spring(0, 520, 42)
 local grab = spring(0)
 local wave = { phase = 0, front = 0, energy = 0 }
@@ -340,9 +345,9 @@ end
 local function menu_size()
     local width = math.min((menu.data.wide and 380 or 290) * S, W - 24 * S)
     local room = H - (menu.up and below() or above()) * S - 12 * S - 50 * S
-    local fits = math.max(1, math.floor((room + 2 * S) / (34 * S)))
+    local fits = math.max(1, math.floor((room + 3 * S) / (35 * S)))
     local shown = math.min(math.max(1, #menu.rows), fits, 8)
-    return width, 44 * S + (shown * 34 - 2) * S + 6 * S, shown
+    return width, 44 * S + (shown * 35 - 3) * S + 6 * S, shown
 end
 
 local function menu_reveal()
@@ -442,7 +447,7 @@ end
 local function same(a, b) return a and b and a.id == b.id end
 
 local function timeline_time(x)
-    return clamp((x - 24 * S) / (W - 48 * S), 0, 1) * (state.duration or 0)
+    return clamp((x - 22 * S) / (W - 44 * S), 0, 1) * (state.duration or 0)
 end
 
 -- Right when the pointer moves, not with the next picture of the controls.
@@ -541,8 +546,8 @@ local function show(overlay, first, last)
     if data == "" then overlay:remove() else overlay:update() end
 end
 
-local function plate(x, y, w, h, r, a, fill)
-    local path = draw.rect(x, y, w, h, r)
+local function plate(x, y, w, h, l, a, fill, r)
+    local path = draw.rect(x, y, w, h, l, r)
     put(draw.shadow(path, a, 5 * S))
     put(draw.shape(path, fill or C.surface, a))
 end
@@ -658,14 +663,16 @@ local function draw_piece(piece, dt, now)
         y = -(1 - math.min(p, 1.12)) * 60 * S
         local a = clamp(p * 8, 0, 1)
         draw.edge_height = h
-        local path = draw.edge(x, x + w, y + h, 20 * S, 16 * S, piece.side == "left", piece.side == "right", W)
+        -- the plate keeps the shape of the button in its corner, also when that is pressed
+        local corner = piece.side == "right" and list[1].l.x or list[#list].r.x
+        local path = draw.edge(x, x + w, y + h, (corner + 6) * S, 16 * S, piece.side == "left", piece.side == "right", W)
         put(draw.shadow(path, a, 5 * S))
         put(draw.shape(path, C.surface, a))
         draw_segments(list, x + 6 * S, y + 6 * S, dt, a, now)
     else
         local a = clamp(p, 0, 1)
         y = y + (1 - a) * 12 * S
-        plate(x, y, w, h, 20 * S, a)
+        plate(x, y, w, h, (list[1].l.x + 4) * S, a, nil, (list[#list].r.x + 4) * S)
         draw_segments(list, x + 4 * S, y + 4 * S, dt, a, now)
     end
     if p > 0.3 then segment_hits(piece, list, x, y, w, h) end
@@ -716,16 +723,53 @@ end
 
 local function smooth(x) x = clamp(x, 0, 1) return x * x * (3 - 2 * x) end
 
+-- The timeline and the card of the preview as one shape, with round inner corners between them.
+local function joined(card, x, y, w, h)
+    local top = timeline.zone == "top"
+    local near, far = top and y + h or y, top and y or y + h -- edges of the timeline: at the card, and away from it
+    local tip = top and card.y + card.h or card.y
+    local loose = 1 - clamp(card.up / 6, 0, 1)
+    local round = math.min(14 * S, math.abs(tip - near) / 2)
+    if card.x - x >= 30 * S and x + w - card.x - card.w >= 30 * S then
+        -- away from the ends the long plate stays as it is, and only the small part on it is drawn anew
+        local f, inside = 12 * S * loose, near + (top and -4 or 4) * S
+        local x0, x1 = card.x, card.x + card.w
+        return draw.rect(x, y, w, h, 18 * S), draw.rounded({ { x0 - f - 1, inside, 0 }, { x0 - f - 1, near, 0 }, { x0, near, f },
+            { x0, tip, round }, { x1, tip, round }, { x1, near, f }, { x1 + f + 1, near, 0 }, { x1 + f + 1, inside, 0 } })
+    end
+    local p = { { x, far, 18 * S } }
+    local function shoulder(at, side, first)
+        local u = math.abs(side - at)
+        if u < 0.5 then return end
+        local outer, inner = { at, near, math.min(18 * S, 0.6 * u) }, { side, near, math.min(12 * S, 0.4 * u) * loose }
+        p[#p + 1] = first and outer or inner
+        p[#p + 1] = first and inner or outer
+    end
+    shoulder(x, card.x, true)
+    p[#p + 1] = { card.x, tip, round }
+    p[#p + 1] = { card.x + card.w, tip, round }
+    shoulder(x + w, card.x + card.w, false)
+    p[#p + 1] = { x + w, far, 18 * S }
+    return draw.rounded(p)
+end
+
 local function draw_timeline(dt)
     local x, y, w, h = place(timeline)
     local a = clamp(timeline.p.x, 0, 1)
     local duration = state.duration
     if a <= 0.004 or not duration or duration <= 0 then return end
     y = y + (1 - a) * (timeline.zone == "top" and -12 or 12) * S
-    plate(x, y, w, h, 18 * S, a)
+    local card = thumb.card
+    if card and card.joined then
+        put(draw.shadow(draw.rect(x, y, w, h, 18 * S), a, 5 * S))
+        put(draw.shadow(draw.rect(card.x, card.y, card.w, card.h, 14 * S), a, 5 * S))
+        local whole, part = joined(card, x, y, w, h)
+        put(draw.shape(whole, C.surface, a))
+        if part then put(draw.shape(part, C.surface, a)) end
+    else plate(x, y, w, h, 18 * S, a) end
     local first_track = #out + 1
 
-    local middle, open, left, width = y + h / 2, lerp(0.3, 1, a), 24 * S, W - 48 * S
+    local middle, open, left, width = y + h / 2, lerp(0.3, 1, a), 22 * S, W - 44 * S
     local function X(t) return left + width * clamp(t / duration, 0, 1) end
     local time = state.time or 0
     head.t = time
@@ -785,7 +829,8 @@ local function draw_timeline(dt)
     end
     for name, list in pairs(paths) do put(draw.shape(table.concat(list), C[name], a)) end
 
-    if at and not drag and math.abs(X(at) - hx) > gap + 6 * S then
+    -- not where it would leave a crumb: next to the playhead, or at the round ends
+    if at and not drag and math.abs(X(at) - hx) > gap + 6 * S and X(at) > left + 8 * S and X(at) < left + width - 8 * S then
         put(draw.shape(draw.rect(X(at) - 1.5 * S, middle - 12 * S, 3 * S, 24 * S, 0), C.surface, a))
     end
     local bar = lerp(28, 30, grab.x) * S * lerp(0.4, 1, a)
@@ -799,18 +844,77 @@ local function draw_timeline(dt)
     return first_track
 end
 
-local thumb_shown
+-- thumbfast hands over its picture, so that the corners can be rounded before mpv draws it.
+local picture = { file = nil, w = 0, h = 0 }
+local function place_picture()
+    if not picture.time or not picture.file or picture.x == picture.at_x and picture.y == picture.at_y then return end
+    picture.at_x, picture.at_y, picture.drawn = picture.x, picture.y, true
+    local w, h = picture.w, picture.h
+    local command = { "overlay-add", picture.id, picture.x, picture.y, picture.file, 0, "bgra", w, h, w * 4 }
+    if picture.scale ~= 1 then
+        command[#command + 1] = math.floor(w * picture.scale)
+        command[#command + 1] = math.floor(h * picture.scale)
+    end
+    mp.command_native(command)
+end
+
 local function show_picture(time, x, y)
     if time then
-        local key = ("%.1f %d %d"):format(time, x, y)
-        if key ~= thumb_shown then
-            thumb_shown = key
-            mp.commandv("script-message-to", "thumbfast", "thumb", time, x, y)
+        picture.x, picture.y = x, y
+        local key = ("%.1f"):format(time)
+        if key ~= picture.time then
+            picture.time = key
+            mp.commandv("script-message-to", "thumbfast", "thumb", time, "", "", mp.get_script_name())
         end
-    elseif thumb_shown then
-        thumb_shown = nil
+        place_picture()
+    elseif picture.time then
+        picture.time, picture.at_x = nil, nil
         mp.commandv("script-message-to", "thumbfast", "clear")
+        if picture.drawn then mp.command_native({ "overlay-remove", picture.id }) end
+        picture.drawn = false
     end
+end
+
+-- Makes the pixels outside of the round corners clear.
+local function round_corners(data, w, h, r)
+    r = math.min(r, w / 2, h / 2)
+    local rows, n = {}, math.ceil(r)
+    local function faded(row, column, share)
+        local at = (row * w + column) * 4
+        local b, g, red, a = data:byte(at + 1, at + 4)
+        return string.char(math.floor(b * share), math.floor(g * share), math.floor(red * share), math.floor(a * share))
+    end
+    local function row(at, up)
+        local left, right = {}, {}
+        for i = 0, n - 1 do
+            local dx, dy = math.max(0, r - i - 0.5), math.max(0, r - up - 0.5)
+            local share = clamp(r - math.sqrt(dx * dx + dy * dy) + 0.5, 0, 1)
+            left[i + 1], right[n - i] = faded(at, i, share), faded(at, w - 1 - i, share)
+        end
+        return table.concat(left) .. data:sub((at * w + n) * 4 + 1, ((at + 1) * w - n) * 4) .. table.concat(right)
+    end
+    for i = 0, n - 1 do rows[#rows + 1] = row(i, i) end
+    rows[#rows + 1] = data:sub(n * w * 4 + 1, (h - n) * w * 4)
+    for i = n - 1, 0, -1 do rows[#rows + 1] = row(h - 1 - i, i) end
+    return table.concat(rows)
+end
+
+local function take_picture(json)
+    local new = utils.parse_json(json)
+    if not picture.time or type(new) ~= "table" or not new.width then return end
+    local from = io.open(new.thumbnail .. ".bgra", "rb")
+    if not from then return end
+    local data = from:read("*a")
+    from:close()
+    if #data ~= new.width * new.height * 4 then return end
+    local file = new.thumbnail .. ".round"
+    local to = io.open(file, "wb")
+    if not to then return end
+    picture.scale = new.scale_factor or 1
+    to:write(round_corners(data, new.width, new.height, 10 * S / picture.scale))
+    to:close()
+    picture.file, picture.w, picture.h, picture.id, picture.at_x = file, new.width, new.height, new.overlay_id, nil
+    place_picture()
 end
 
 local function draw_skip(dt, now)
@@ -874,7 +978,7 @@ local function draw_skip(dt, now)
     put(draw.shape(draw.rect(px(x + 4 * S), py(y + 4 * S), label_w * z, 32 * S * z, 16 * S, inner),
         color.mix(C.primary, C.ink, 0.6 * clamp(skip.tint.x, 0, 1)), a))
     if time_w > 8 * S then
-        put(draw.shape(draw.rect(px(x + w - 4 * S - time_w), py(y + 4 * S), time_w * z, 32 * S * z, math.min(inner, 8 * S), 16 * S), C.box, text))
+        put(draw.shape(draw.rect(px(x + w - 4 * S - time_w), py(y + 4 * S), time_w * z, 32 * S * z, 4 * S, 16 * S), C.box, text))
         put(draw.text(skip.left, px(x + w - 4 * S - tw / 2), cy, TEXT * S * z, C.ink, text))
     end
     put(draw.text(section.label, px(x + 4 * S + lw / 2), cy, TEXT * S * z, C.on_primary, text))
@@ -886,9 +990,9 @@ end
 -- The track has a gap at 100, like the chapters of the timeline.
 local function volume_track(length)
     local most = math.max(1, state["volume-max"] or 100)
-    local first = most > 100 and (length - 4) * math.max(2 / 3, 100 / most) or length
+    local first = most > 100 and (length - 3) * math.max(2 / 3, 100 / most) or length
     local parts = { { 0, first, 0, math.min(100, most) } }
-    if most > 100 then parts[2] = { first + 4, length, 100, most } end
+    if most > 100 then parts[2] = { first + 3, length, 100, most } end
     return parts
 end
 
@@ -932,7 +1036,7 @@ local function draw_volume(dt, now)
         x = side == "left" and 12 * S - away or W - 52 * S + away
         y = clamp((H - long) / 2, 52 * S, math.max(52 * S, H - 150 * S - long))
     else
-        x, y = (W - long) / 2, side == "top" and 52 * S - away or H - 150 * S + away
+        x, y = (W - long) / 2, side == "top" and above() * S - away or H - 150 * S + away
     end
     plate(x, y, vertical and 40 * S or long, vertical and long or 40 * S, 20 * S, a)
 
@@ -949,16 +1053,16 @@ local function draw_volume(dt, now)
         if level >= part[3] then head_at = lerp(part[1], part[2], (math.min(level, part[4]) - part[3]) / (part[4] - part[3])) end
     end
     head_at = clamp(head_at, 2, length - 2)
+    local thick = volume.drag and 3 or 2 -- half of it
     for i, part in ipairs(parts) do
-        local low, high = i == 1 and 8 or 2, i == #parts and 8 or 2
-        local filled, rest = math.min(part[2], head_at - 6), math.max(part[1], head_at + 6)
+        local low, high = i == 1 and 8 or 3, i == #parts and 8 or 3
+        local filled, rest = math.min(part[2], head_at - thick - 4), math.max(part[1], head_at + thick + 4)
         if filled > part[1] + 1 then
-            put(draw.shape(box(42 + part[1], 42 + filled, 16, low, filled < part[2] and 2 or high),
+            put(draw.shape(box(42 + part[1], 42 + filled, 16, low, filled < part[2] and 3 or high),
                 state.mute and C.track_hot or i == 2 and C.ink or C.primary, a))
         end
-        if rest < part[2] - 1 then put(draw.shape(box(42 + rest, 42 + part[2], 16, rest > part[1] and 2 or low, high), C.track, a)) end
+        if rest < part[2] - 1 then put(draw.shape(box(42 + rest, 42 + part[2], 16, rest > part[1] and 3 or low, high), C.track, a)) end
     end
-    local thick = volume.drag and 1 or 2
     put(draw.shape(box(42 + head_at - thick, 42 + head_at + thick, 32, thick, thick), C.ink, a))
 
     local ix, iy = at(20)
@@ -978,87 +1082,141 @@ local function draw_volume(dt, now)
     end
 end
 
-local hint = { a = 0, step = 0, stop = 0, nudge = spring(0) }
+-- One for each direction: a new one can come while the other leaves.
+local function new_hint() return { a = 0, step = 0, stop = 0, k = spring(0), z = spring(1), w = spring(0) } end
+local hints = { [1] = new_hint(), [-1] = new_hint() }
 
 -- A key moved the video by so many seconds.
 local function seeked(step)
     local now, time = mp.get_time(), state.time or 0
     if c["seek-hint"] == "no" or not state.duration or step == 0 then return end
     if step > 0 and time >= state.duration - 0.1 or step < 0 and time <= 0.05 then return end
-    if now < hint.stop + 0.12 and hint.step * step > 0 then
-        hint.step = clamp(hint.step + step, -hint.back, hint.ahead)
-        hint.nudge.x = step > 0 and 3 or -3
+    local side = step > 0 and 1 or -1
+    local hint = hints[side]
+    if now < hint.stop + 0.12 then
+        hint.step = math.min(hint.step + math.abs(step), hint.most)
+        hint.k.x = 6
     else
-        hint.back, hint.ahead = math.ceil(time), math.ceil(state.duration - time)
-        hint.step, hint.a = clamp(step, -hint.back, hint.ahead), 0
+        hint.most = math.ceil(side > 0 and state.duration - time or time)
+        hint.step, hint.a = math.min(math.abs(step), hint.most), 0
+        hint.k.x, hint.k.v = -10, 0
+        hint.z.x, hint.z.v = 0.8, 0
+        hint.w:set(0)
     end
     hint.stop = now + math.max(0.08, c["seek-hint-time"])
+    hints[-side].stop = math.min(hints[-side].stop, now)
     wake()
 end
 
+-- Drawn like the sign for pausing: a body that points where it goes, and throws off a chevron.
 local function draw_hint(dt, now)
-    local show = now < hint.stop
-    hint.a = clamp(hint.a + (show and dt / 0.08 or -dt / 0.12), 0, 1)
-    if hint.a <= 0 then return end
-    moving = true
-    hint.nudge:step(dt)
-    local a, forward, n = hint.a, hint.step > 0, math.abs(hint.step)
-    local text = n < 100 and ("%g"):format(math.floor(n * 100 + 0.5) / 100) or ("%d:%02d"):format(n / 60, n % 60)
-    text = (forward and "+" or "−") .. text
-    local w, h = math.max(64 * S, draw.width(text, 18 * S, 600) + 32 * S), 40 * S
-    local x = W / 2
-    if c["seek-hint"] == "sides" then x = forward and math.min(W * 0.8, W - 96 * S - w / 2) or math.max(W * 0.2, 96 * S + w / 2) end
-    x = x + hint.nudge.x * S - (show and (1 - a) * 8 * S or 0) * (forward and 1 or -1)
-    local y = H / 2
-    put(draw.shape(draw.rect(x - w / 2, y - h / 2, w, h, h / 2), C.surface, a * 0.55))
-    put(draw.text(text, x, y, 18 * S, C.ink, a * 0.95, { weight = 600 }))
+    for side, hint in pairs(hints) do
+        local show = now < hint.stop
+        hint.a = clamp(hint.a + (show and dt / 0.07 or -dt / 0.12), 0, 1)
+        if hint.a > 0 then
+            moving = true
+            local a, n = hint.a, hint.step
+            local text = n < 100 and ("%g"):format(math.floor(n * 100 + 0.5) / 100) or ("%d:%02d"):format(n / 60, n % 60)
+            hint.w.t = math.max(56, draw.width(text, 24 * S, 600) / S + 36)
+            if hint.w.x == 0 then hint.w:set(hint.w.t) end
+            for _, s in ipairs({ hint.k, hint.z, hint.w }) do s:step(dt) end
+            local half, k, z = hint.w.x / 2, hint.k.x + (show and 0 or (1 - a) * 8), hint.z.x * S
+            local x, y = W / 2, H / 2
+            if c["seek-hint"] == "sides" then x = x + side * math.min(W * 0.3, W / 2 - 110 * S - half * S) end
+            local function shape(points)
+                for _, p in ipairs(points) do p[1], p[2], p[3] = x + side * p[1] * z, y + p[2] * z, p[3] * z end
+                return draw.rounded(points)
+            end
+            local c0 = half - 10 + k
+            local path = shape({ { -half, -26, 26 }, { half - 14, -26, 10 }, { half, 0, 6 }, { half - 14, 26, 10 }, { -half, 26, 26 } })
+                .. shape({ { c0, -26, 4 }, { c0 + 9, -26, 6 }, { c0 + 23, 0, 6 }, { c0 + 9, 26, 6 }, { c0, 26, 4 }, { c0 + 14, 0, 6 } })
+            local body = c["seek-hint-opacity"] / 100 * a
+            put(draw.shape(path, C.primary, body, ("\\bord%.2f\\3c%s\\3a&H%02X&"):format(4 * z, color.ass(C.surface),
+                math.floor((1 - body * 0.6) * 255))))
+            put(draw.text(text, x - side * 4.5 * z, y, 24 * z, C.on_primary, a * 0.95, { weight = 600 }))
+        end
+    end
 end
 
-local function draw_preview(dt)
+-- Where the card of the preview is. It is a part of the timeline, unless buttons are in the way:
+-- then it stands above them.
+local function layout_preview(dt)
+    thumb.card = nil
     local want = timeline and thumb.time ~= nil and timeline.p.x > 0.5 and state.duration
         and not (c.volume == "bottom" and volume.a > 0) -- they would share a place
     thumb.p.t = want and 1 or 0
     thumb.p:step(dt)
     local p = thumb.p.x
-    if p <= 0.01 or not thumb.last then show_picture() return end
+    if p <= 0.01 or not thumb.last or not timeline then return end
     local info = thumb.info
+    local card = { want = want, clock = items.time(thumb.last), title = items.chapter_name(thumb.last) }
     -- while dragging the video itself is the picture, and a second player would only slow it down
-    local picture = info and not info.disabled and not drag and c["timeline-shows"].thumbnail and H > 300 * S
-    local tw, th = 0, 0
-    if picture then tw, th = info.width, info.height end
-    local title = items.chapter_name(thumb.last)
-    local clock = items.time(thumb.last)
-    local cw = draw.width(clock, TEXT * S)
-    local w = math.max(tw + 8 * S, 104 * S)
-    if picture then title = draw.fit(title, TEXT * S, 500, w - cw - 32 * S)
-    elseif title ~= "" then
-        title = draw.fit(title, TEXT * S, 500, 200 * S)
-        w = math.max(w, cw + draw.width(title, TEXT * S) + 36 * S)
-    end
-    local h = (picture and th + 4 * S or 0) + 32 * S
-    local pointer = 24 * S + (W - 48 * S) * clamp(thumb.last / (state.duration or 1), 0, 1)
-    local x = math.floor(clamp(pointer - w / 2, 12 * S, math.max(12 * S, W - 12 * S - w)))
-    local y
-    if timeline and timeline.zone == "top" then
-        y = above() * S - (1 - p) * 14 * S
+    card.picture = info and not info.disabled and not drag and c["timeline-shows"].thumbnail and H > 300 * S
+    local cw = draw.width(card.clock, TEXT * S)
+    if card.picture then
+        card.w, card.full = info.width + 8 * S, info.height + 32 * S
+        card.title = draw.fit(card.title, TEXT * S, 500, card.w - cw - 40 * S)
     else
-        -- above the skip button instead of over it
-        thumb.up.t = skip.shown and x + w > skip.x0 - 8 * S and 48 * S or last_row and 14 * S or 0
-        if p < 0.1 then thumb.up:set(thumb.up.t) end
-        thumb.up:step(dt)
-        y = H - below() * S - thumb.up.x - h + (1 - p) * 14 * S
+        card.w, card.full = cw + 28 * S, 28 * S
+        if card.title ~= "" then
+            card.title = draw.fit(card.title, TEXT * S, 500, 200 * S)
+            card.w = card.w + draw.width(card.title, TEXT * S) + 14 * S
+        end
+        card.w = math.max(card.w, 104 * S)
     end
-    y = math.floor(y)
-    plate(x, y, w, h, (picture and 8 or 14) * S, clamp(p, 0, 1))
-    local base = y + h - 16 * S
-    if title ~= "" then
-        put(draw.text(clock, x + 12 * S, base, TEXT * S, C.ink, p, { an = 4 }))
-        put(draw.text(title, x + w - 12 * S, base, TEXT * S, C.dim, p, { an = 6 }))
+    local pointer = 22 * S + (W - 44 * S) * clamp(thumb.last / (state.duration or 1), 0, 1)
+    card.x = math.floor(clamp(pointer - card.w / 2, 12 * S, math.max(12 * S, W - 12 * S - card.w)))
+
+    local _, line_y, _, line_h = place(timeline)
+    line_y = line_y + (1 - clamp(timeline.p.x, 0, 1)) * (timeline.zone == "top" and -12 or 12) * S
+    card.top = timeline.zone == "top"
+    if card.top then
+        card.up, card.joined = 0, true
+        card.y, card.h = line_y + line_h, card.full * p
+        thumb.card = card
+        return
+    end
+
+    -- rises a moment before it would touch, and comes down when there is room again
+    local speed = p > 0.1 and thumb.x and (card.x - thumb.x) / dt or 0
+    thumb.x, thumb.speed = card.x, lerp(thumb.speed or 0, speed, 1 - math.exp(-dt * 30))
+    local ahead, air = thumb.speed * 0.08, (thumb.up.t > 0 and 16 or 8) * S
+    local from, to, highest = card.x + math.min(0, ahead) - air, card.x + card.w + math.max(0, ahead) + air, line_y
+    local function avoid(x, y, w) if x and x < to and x + w > from then highest = math.min(highest, y - 8 * S) end end
+    if last_row then
+        for _, piece in ipairs(pieces) do if piece.zone == "bottom" and not piece.timeline then avoid(place(piece, true)) end end
+    end
+    if skip.shown then avoid(skip.x0, skip.y0, W) end
+    thumb.up.t = (line_y - highest) / S
+    if p < 0.1 then thumb.up:set(thumb.up.t) end
+    card.up = math.max(0, thumb.up:step(dt))
+    card.joined = card.up < 6
+    if card.joined then card.h = card.full * p else card.h = card.full end
+    card.y = line_y - card.up * S - card.h
+    if not card.joined then card.y = card.y + (1 - p) * 14 * S end
+    thumb.card = card
+end
+
+local function draw_preview()
+    local card, p = thumb.card, clamp(thumb.p.x, 0, 1)
+    if not card then show_picture() return end
+    local x, y, w, h = card.x, card.y, card.w, card.h
+    if not card.joined then
+        local path = draw.standing(x, y, w, h, 14 * S * math.min(1, (card.up - 6) / 12), 14 * S)
+        put(draw.shadow(path, p, 5 * S))
+        put(draw.shape(path, C.surface, p))
+    end
+    local a = card.joined and clamp((p - 0.6) / 0.4, 0, 1) or p
+    local base = card.top and y + 14 * S or y + h - 14 * S
+    if card.title ~= "" then
+        put(draw.text(card.clock, x + 14 * S, base, TEXT * S, C.ink, a, { an = 4 }))
+        put(draw.text(card.title, x + w - 14 * S, base, TEXT * S, C.dim, a, { an = 6 }))
     else
-        put(draw.text(clock, x + w / 2, base, TEXT * S, C.ink, p))
+        put(draw.text(card.clock, x + w / 2, base, TEXT * S, C.ink, a))
     end
     -- mpv cannot fade a picture, so it waits until its card has nearly arrived
-    if picture and want and p > 0.85 then show_picture(thumb.last, math.floor(x + (w - tw) / 2), math.floor(y + 4 * S))
+    if card.picture and card.want and p > 0.85 then
+        show_picture(thumb.last, math.floor(x + 4 * S + 0.5), math.floor((card.top and y + 28 * S or y + 4 * S) + 0.5))
     else show_picture() end
 end
 
@@ -1086,7 +1244,7 @@ local function draw_tip(dt, now)
             end
         end
         x = side == "right" and x0 - 8 * S - w + (1 - p) * 8 * S or x1 + 8 * S - (1 - p) * 8 * S
-        y = H - 70 * S - h / 2
+        y = H - 72 * S - h / 2
     end
     plate(x, y, w, h, 15 * S, clamp(p, 0, 1), C.hover)
     put(draw.text(tip.text, x + w / 2, y + h / 2, TEXT * S, C.ink, p))
@@ -1121,7 +1279,7 @@ local function draw_menu(dt)
     local cx0, cx1 = math.max(x, left) + 6 * S, math.min(x + w, left + wide) - 6 * S
     local function clip(y0, y1) return ("\\clip(%.1f,%.1f,%.1f,%.1f)"):format(cx0, math.max(y + 6 * S, y0), math.max(cx0, cx1), math.min(y + h - 6 * S, y1)) end
     local all = clip(y, y + h)
-    put(draw.shape(draw.rect(left + 6 * S, top + 6 * S, wide - 12 * S, 32 * S, 16 * S), C.box, inside, all))
+    put(draw.shape(draw.rect(left + 6 * S, top + 6 * S, wide - 12 * S, 32 * S, 14 * S), C.box, inside, all))
     put(draw.icon("search", left + 24 * S, top + 22 * S, 0.83 * S, 0, C.dim, inside, all))
     local tx = left + 40 * S
     if menu.query == "" then
@@ -1133,7 +1291,10 @@ local function draw_menu(dt)
     put(draw.shape(draw.rect(tx, top + 14 * S, 1.5 * S, 16 * S, 0), C.ink, inside, all))
 
     local list_top = top + 44 * S
-    local rows = clip(list_top, top + tall - 6 * S)
+    -- rows that scroll keep to the round corners at the bottom
+    local list_end = math.max(list_top, math.min(y + h, top + tall) - 6 * S)
+    local rows = "\\clip(" .. draw.standing(cx0, math.min(math.max(y + 6 * S, list_top), list_end), math.max(1, cx1 - cx0),
+        math.max(1, list_end - math.max(y + 6 * S, list_top)), 14 * S, 0) .. ")"
     if menu.open then add_hit(x, y, x + w, y + h, { id = "menu", menu = true }) end
     if #menu.rows == 0 then
         local none = menu.query == "" and "Nothing here" or "Nothing matches"
@@ -1141,7 +1302,7 @@ local function draw_menu(dt)
     end
     for i = math.max(1, math.floor(menu.scroll.x)), math.min(#menu.rows, math.ceil(menu.scroll.x) + shown + 1) do
         local row = menu.rows[i]
-        local ry = list_top + (i - 1 - menu.scroll.x) * 34 * S
+        local ry = list_top + (i - 1 - menu.scroll.x) * 35 * S
         local active = i == menu.at
         local first, last = i == 1, i == #menu.rows
         row.tint = row.tint or spring(active and 1 or 0, 500, 44)
@@ -1157,7 +1318,7 @@ local function draw_menu(dt)
         put(draw.text(text, rx + 12 * S, ry + 16 * S, TEXT * S, C.ink, inside, { an = 4, extra = rows }))
         if row.chosen then put(draw.icon("check", rx + rw - 18 * S, ry + 16 * S, 0.83 * S, 0, C.primary, inside, rows)) end
         if menu.open and ry + 32 * S > list_top and ry < top + tall - 6 * S then
-            add_hit(rx, math.max(ry - S, list_top), rx + rw, math.min(ry + 33 * S, top + tall), { id = "row" .. i, menu = true, row = i, act = function() choose(row) end })
+            add_hit(rx, math.max(ry - S, list_top), rx + rw, math.min(ry + 33.5 * S, top + tall), { id = "row" .. i, menu = true, row = i, act = function() choose(row) end })
         end
     end
 end
@@ -1316,10 +1477,11 @@ local function frame()
         piece.p:step(dt)
         if not piece.timeline then draw_piece(piece, dt, now) end
     end
+    layout_preview(dt)
     local first_track = timeline and draw_timeline(dt) or #out + 1
     local first_card = #out + 1
     draw_skip(dt, now)
-    draw_preview(dt)
+    draw_preview()
     draw_volume(dt, now)
     draw_hint(dt, now)
     draw_menu(dt)
@@ -1530,7 +1692,10 @@ mp.register_event("end-file", function()
     skip.w:set(0)
     close_menu()
 end)
-mp.register_event("shutdown", function() mp.del_property("user-data/expressive-osc") end)
+mp.register_event("shutdown", function()
+    mp.del_property("user-data/expressive-osc")
+    if picture.file then os.remove(picture.file) end
+end)
 
 mp.observe_property("mouse-pos", "native", function(_, pos)
     if not pos then return end
@@ -1557,6 +1722,8 @@ mp.register_script_message("thumbfast-info", function(json)
 end)
 
 mp.register_script_message("seeked", function(step) seeked(tonumber(step) or 0) end)
+
+mp.register_script_message("thumbfast-render", take_picture)
 
 mp.register_script_message("menu", function(name)
     if items.menus[name or "menu"] then open_menu(name or "menu") end

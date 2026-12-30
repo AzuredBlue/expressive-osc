@@ -65,6 +65,24 @@ function draw.edge(x0, x1, y, r, f, left, right, width)
 end
 draw.edge_height = 40
 
+-- A polygon of { x, y, radius } with round corners, which may also point inwards.
+function draw.rounded(points)
+    local out, n = {}, #points
+    for i, p in ipairs(points) do
+        local before, after = points[(i - 2) % n + 1], points[i % n + 1]
+        local ax, ay, bx, by = before[1] - p[1], before[2] - p[2], after[1] - p[1], after[2] - p[2]
+        local al, bl = math.sqrt(ax * ax + ay * ay), math.sqrt(bx * bx + by * by)
+        ax, ay, bx, by = ax / al, ay / al, bx / bl, by / bl
+        local angle = math.acos(clamp(ax * bx + ay * by, -1, 1))
+        local cut = p[3] / math.tan(angle / 2)
+        local reach = cut - 4 / 3 * math.tan((math.pi - angle) / 4) * p[3]
+        out[i] = ("%s %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f"):format(i == 1 and "m" or "l",
+            p[1] + ax * cut, p[2] + ay * cut, p[1] + ax * reach, p[2] + ay * reach,
+            p[1] + bx * reach, p[2] + by * reach, p[1] + bx * cut, p[2] + by * cut)
+    end
+    return table.concat(out, " ") .. " "
+end
+
 function draw.polygon(points)
     local out = {}
     for i, p in ipairs(points) do out[i] = ("%s%.2f %.2f"):format(i == 1 and "m " or i == 2 and "l " or "", p[1], p[2]) end
