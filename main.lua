@@ -1768,9 +1768,8 @@ local function frame()
     show(cards, first_card, #out)
     local changed = flush()
     ticker:kill()
-    -- the playhead moves by itself, in a short clip as fast as the screen goes
-    run.wait = run.pixel and not state.pause and math.min(run.pixel / (state.speed or 1), 0.25) or 0.25
-    if run.wait < 2 * period then ui.moving = true end
+    -- the playhead moves by itself, in a short clip as often as a film has pictures
+    run.wait = run.pixel and not state.pause and clamp(run.pixel / (state.speed or 1), 1 / 24, 0.25) or 0.25
     clock:kill()
     clock.timeout = run.wait
     clock:resume()

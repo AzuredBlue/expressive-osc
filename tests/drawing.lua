@@ -190,9 +190,9 @@ end
 
 test("timeline: the playhead of a short clip runs smoothly", function()
     local most, moved = steps({ hz = 180 })
-    local even = 1876 / 3 / 180
-    assert(math.abs(moved - 99 * even) < 40, ("moved by %.0f instead of %.0f"):format(moved, 99 * even))
-    assert(most < 3 * even, ("a step of %.1f, even would be %.1f"):format(most, even))
+    local way, even = 1876 / 3 * 99 / 180, 1876 / 3 / 24 -- 24 steps per second, like the pictures of a film
+    assert(math.abs(moved - way) < 40, ("moved by %.0f instead of %.0f"):format(moved, way))
+    assert(most < 1.3 * even, ("a step of %.1f, even would be %.1f"):format(most, even))
 end)
 
 test("timeline: the playhead of a short clip stands still while paused", function()
@@ -212,5 +212,5 @@ test("progress line: it runs smoothly in a short clip", function()
         M.run(1 / 180)
         if M.layers[50] ~= before then seen, before = seen + 1, M.layers[50] end
     end
-    assert(seen > 80, "only " .. seen .. " pictures in 90 refreshes")
+    assert(seen > 10 and seen < 16, seen .. " pictures in 90 refreshes, 12 are 24 per second")
 end)
