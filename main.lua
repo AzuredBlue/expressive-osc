@@ -13,7 +13,7 @@ local items = require "items"
 local c, C                 -- the config, and the palette
 local state = {}           -- observed properties
 local S, W, H, HIDPI = 1, 0, 0, 1
-local wake
+local wake, ticker
 
 local function clamp(x, a, b) return math.max(a, math.min(b, x)) end
 local function lerp(a, b, t) return a + (b - a) * t end
@@ -537,9 +537,7 @@ end
 -- Drawing --------------------------------------------------------------------
 
 local function layer(z)
-    local overlay = mp.create_osd_overlay("ass-events")
-    overlay.z = z
-    return overlay
+    return { data = "", z = z }
 end
 
 -- A moving wave should not invalidate the buttons, shadows or menu.
@@ -547,11 +545,27 @@ local controls, track, cards = layer(50), layer(51), layer(52)
 local out = {}
 local function put(event) if event then out[#out + 1] = event end end
 
+-- mpv draws again after every command, which halves the rate while it is paused. So all that
+-- changes in a frame goes out as one list.
+local batch = {}
+local function send(...)
+    local words = { "raw no-osd" }
+    for _, word in ipairs({ ... }) do words[#words + 1] = "`\1" .. word .. "\1`" end
+    batch[#batch + 1] = table.concat(words, " ")
+end
+local function flush()
+    if #batch == 0 then return end
+    -- Within a list mpv does not know who sends, so a single command would make a second layer.
+    mp.command(table.concat(batch, ";") .. ";ignore")
+    batch = {}
+end
+
+-- An empty layer stays: after a removal mpv needs 6 ms to set it up again.
 local function show(overlay, first, last)
     local data = table.concat(out, "\n", first, last)
     if data == overlay.data and W == overlay.res_x and H == overlay.res_y then return end
     overlay.res_x, overlay.res_y, overlay.data = W, H, data
-    if data == "" then overlay:remove() else overlay:update() end
+    send("osd-overlay", overlay.z, "ass-events", data, W, H, overlay.z)
 end
 
 local function plate(x, y, w, h, l, a, fill, r)
@@ -916,7 +930,7 @@ local function place_picture()
         command[#command + 1] = math.floor(w * picture.scale)
         command[#command + 1] = math.floor(h * picture.scale)
     end
-    mp.command_native(command)
+    send((unpack or table.unpack)(command))
 end
 
 local function show_picture(time, x, y)
@@ -931,7 +945,7 @@ local function show_picture(time, x, y)
     elseif picture.time then
         picture.time, picture.at_x = nil, nil
         mp.commandv("script-message-to", "thumbfast", "clear")
-        if picture.drawn then mp.command_native({ "overlay-remove", picture.id }) end
+        if picture.drawn then send("overlay-remove", picture.id) end
         picture.drawn = false
     end
 end
@@ -982,6 +996,7 @@ local function take_picture(json)
     taken:close()
     picture.file, picture.w, picture.h, picture.id, picture.at_x = file, w, h, new.overlay_id, nil
     if picture.x then place_picture() end
+    if not ticker:is_enabled() then flush() end -- or with the next frame
 end
 
 local function draw_skip(dt, now)
@@ -1446,7 +1461,7 @@ local function reveal(now)
     end
 end
 
-local ticker
+local period, due, spent = 1 / 60, 0, 0
 local function frame()
     local now = mp.get_time()
     local dt = clamp(now - last, 0.001, 0.034)
@@ -1505,17 +1520,42 @@ local function frame()
     show(controls, 1, first_track - 1)
     show(track, first_track, first_card - 1)
     show(cards, first_card, #out)
-    if not moving and not drag and now > stay then ticker:kill()
-    elseif not ticker:is_enabled() then ticker:resume() end -- something began to move in between
+    flush()
+    ticker:kill()
+    if not moving and not drag and now > stay then return end
+    local sent = mp.get_time()
+    if state.pause then
+        -- A paused mpv draws once per refresh at most, and who asks a moment too early waits for
+        -- another whole one: 90 pictures per second instead of 180. So a little slower than the screen.
+        spent = math.min(sent - now, spent * 1.05 + 0.00001)
+        due = sent - spent + period + 0.0002
+    else
+        -- from when this frame was due, or every frame would come a little later than the screen
+        due = math.max(due + period, now)
+    end
+    ticker.timeout = math.max(0, due - sent)
+    ticker:resume()
 end
 
-ticker = mp.add_periodic_timer(1 / 60, frame)
+ticker = mp.add_timeout(1, frame)
 ticker:kill()
+
+-- display-fps is the slowest screen that the window touches, and can be the wrong one of two.
+-- What mpv measures while it plays is right then.
+local measured
+local function find_period()
+    local fps = mp.get_property_number("display-fps", 60)
+    measured = mp.get_property_number("estimated-display-fps") or measured -- none while paused
+    if measured and measured > fps * 1.1 then fps = measured end
+    period = 1 / clamp(fps, 24, 240)
+end
 
 wake = function(seconds)
     stay = math.max(stay, mp.get_time() + (seconds or 0.1))
     if not ticker:is_enabled() then
-        last = mp.get_time() - 0.008
+        last = math.max(last, mp.get_time() - 0.008)
+        find_period()
+        ticker.timeout = 0
         ticker:resume()
     end
 end
@@ -1670,8 +1710,9 @@ observe("chapter-list", "native", update_chapters)
 observe("path", "string", function() items.file_changed() end)
 observe("osd-dimensions", "native", resize)
 observe("display-hidpi-scale", "number", resize)
-observe("display-fps", "number", function(fps)
-    ticker.timeout = 1 / clamp(fps or 60, 24, 240)
+observe("display-fps", "number", function()
+    measured = nil
+    find_period()
 end)
 
 local function update_title() state.title = mp.command_native({ "expand-text", mp.get_property("title", "${media-title}") }) end
