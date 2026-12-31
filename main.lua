@@ -488,6 +488,14 @@ end
 
 local buttons_bound, wheel_bound = false, false
 
+-- A finger does not rest where it was, as a mouse does: some seconds after a tap there is no pointer.
+local finger = { on = false, down = false, lifted = 0 }
+finger.timer = mp.add_timeout(3, function()
+    mouse = nil
+    wake()
+end)
+finger.timer:kill()
+
 local pointer
 local function on_down()
     pointer(nil, mp.get_property_native("mouse-pos")) -- of a finger, the press arrives before the position
@@ -527,6 +535,7 @@ mp.set_key_bindings({ { "mbtn_left", on_up, on_down }, { "mbtn_left_dbl", "ignor
 
 local function bind()
     local wanted = menu.open and (not panel or mouse ~= nil) or drag or pressed ~= nil or hover ~= nil
+        or finger.on and mouse ~= nil and #hits > 0 -- it comes to a button without being seen on its way
     if wanted ~= buttons_bound then
         buttons_bound = wanted
         if wanted then
@@ -2052,7 +2061,21 @@ pointer = function(_, pos)
     wake(now - pointed < 0.02 and 0.02 or nil, true)
     pointed = now
 end
-mp.observe_property("mouse-pos", "native", pointer)
+mp.observe_property("touch-pos", "native", function(_, points)
+    local down = points ~= nil and #points > 0
+    if down == finger.down then return end
+    finger.on, finger.down, finger.lifted = true, down, mp.get_time()
+    finger.timer:kill()
+    if down then pointer(nil, mp.get_property_native("mouse-pos")) -- it may be the same place as before
+    else finger.timer:resume() end
+end)
+mp.observe_property("mouse-pos", "native", function(_, pos)
+    if finger.on and not finger.down and mp.get_time() > finger.lifted + 0.2 then
+        finger.on = false
+        finger.timer:kill()
+    end
+    pointer(nil, pos)
+end)
 
 mp.observe_property("user-data/expressive-osc/panel", "native", function(_, next_panel)
     if type(next_panel) ~= "table" or not next_panel.areas then next_panel = nil end

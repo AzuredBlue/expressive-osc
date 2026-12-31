@@ -126,8 +126,12 @@ return function(source, options)
     function M.tap(x, y)
         M.props["mouse-pos"] = { x = x, y = y, hover = true }
         M.button("down")
+        M.set("touch-pos", { { x = x, y = y, id = 1 } })
         M.mouse(x, y)
-        M.at(0.08, function() M.button("up") end)
+        M.at(0.08, function()
+            M.button("up")
+            M.set("touch-pos", {})
+        end)
     end
     function M.mouse(x, y, outside) M.set("mouse-pos", { x = x, y = y, hover = not outside }) end
     function M.size(w, h) W, H = w, h M.set("osd-dimensions", { w = w, h = h }) end
