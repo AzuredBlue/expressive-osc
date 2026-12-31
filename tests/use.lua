@@ -14,6 +14,58 @@ test("menu: opens before its button was ever drawn", function()
     same(M.layers[53], "", "the menu after a choice")
 end)
 
+test("menu of a script: follows the active row, unless someone looks elsewhere", function()
+    local M = T.start()
+    local function send(command, active, count, from)
+        local list = {}
+        for i = from or 1, count or 30 do list[#list + 1] = { title = "Line " .. i, active = i == active, value = { "script-message", "picked", tostring(i) } } end
+        M.message(command, M.mp.utils.format_json({ title = "lines", items = list }))
+        M.run(1)
+    end
+    local function picked()
+        M.key("ENTER")
+        M.run(1)
+        for i = #M.ran, 1, -1 do if M.ran[i][2] == "picked" then return M.ran[i][3] end end
+    end
+    send("update-menu", 3)
+    same(M.layers[53], "", "an update opens nothing")
+    send("open-menu", 3)
+    send("update-menu", 20, 40)
+    assert(M.layers[53]:find("Line 20"), "the active row is out of sight")
+    same(picked(), "20", "followed")
+    send("open-menu", 3)
+    M.key("DOWN")
+    send("update-menu", 20)
+    same(picked(), "4", "the row someone chose")
+    send("open-menu", 25, 40, 21)
+    M.key("DOWN")
+    send("update-menu", 25, 40)
+    assert(M.layers[53]:find("Line 26"), "rows that came above moved the list")
+    same(picked(), "26", "the same row, with more above it")
+    send("open-menu", 20)
+    for i = 21, 26 do
+        M.mouse(960, 800 + i)
+        M.run(0.1)
+        send("update-menu", i)
+        assert(M.layers[53]:find("Line " .. i), "a pointer on the list holds it")
+    end
+    same(picked(), "26", "followed under the pointer")
+    M.mouse(300, 500)
+    send("open-menu", 3)
+    for _ = 1, 6 do M.key("WHEEL_DOWN") end
+    send("update-menu", 4)
+    assert(M.layers[53]:find("Line 9") and not M.layers[53]:find("Line 4"), "scrolled back")
+    same(picked(), "3", "after scrolling")
+end)
+
+test("menu of a script: wide enough for long lines", function()
+    local M = T.start()
+    local long = "In the midst of everything, I could not find the time to ask."
+    M.message("open-menu", M.mp.utils.format_json({ title = "lines", items = { { title = long, hint = "14:17", active = true } } }))
+    M.run(1)
+    assert(M.layers[53]:find("}" .. long, 1, true), "cut off")
+end)
+
 test("title and chapters cannot run commands", function()
     local evil = "A\1` ; quit 1 ; ignore `\1 ' ; quit 2 ; ' \" ; quit 3 ; \""
     local M = T.start({ props = { ["media-title"] = evil, ["chapter-list"] = { { time = 0, title = evil }, { time = 700, title = evil } } } })

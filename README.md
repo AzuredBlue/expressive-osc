@@ -73,6 +73,9 @@ mp.commandv("script-message-to", "expressive_osc", "open-menu", utils.format_jso
 }))
 ```
 
+`update-menu` takes the same and replaces the rows while that menu is open. What was typed stays, and the selection
+follows the active row unless the user has moved it.
+
 ### Your own panel
 
 For anything else, draw with the same shapes, colors and springs:

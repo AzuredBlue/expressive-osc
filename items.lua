@@ -146,7 +146,7 @@ items.menus = {
                 list[i] = { text = file, chosen = i == folder.at, act = function() open_from_folder(i) end }
             end
         end
-        return { name = "episodes", wide = true, list = list }
+        return { name = "episodes", wide = 380, list = list }
     end,
     chapter = function()
         local list = {}

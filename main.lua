@@ -361,7 +361,7 @@ local function menu_filter()
 end
 
 local function menu_size()
-    local width = math.min((menu.data.wide and 380 or 290) * S, W - 24 * S)
+    local width = math.min((menu.data.wide or 290) * S, W - 24 * S)
     local room = H - (menu.up and below() or above()) * S - 12 * S - 50 * S
     local fits = math.max(1, math.floor((room + 3 * S) / (35 * S)))
     local shown = math.min(math.max(1, #menu.rows), fits, 8)
@@ -412,6 +412,7 @@ local function open_menu(name, seg)
     end
     menu.open, menu.name, menu.data, menu.seg, menu.query = true, name, data, seg, ""
     menu.up = not seg or seg.height == 32
+    menu.away = false -- someone looks at other rows, with keys or the wheel. A pointer that hovers does not count
     menu.at = 1
     for i, row in ipairs(data.list) do if row.chosen then menu.at = i end end
     menu_filter()
@@ -429,10 +430,12 @@ local function open_menu(name, seg)
         end, options)
     end
     local function step(by) return function()
+        menu.away = true
         if #menu.rows > 0 then menu.at = (menu.at - 1 + by) % #menu.rows + 1 menu_reveal() end
     end end
     local function scroll(by) return function()
         local _, _, shown = menu_size()
+        menu.away = true
         menu.scroll.t = clamp(menu.scroll.t + by, 0, math.max(0, #menu.rows - shown))
     end end
     local repeats = { repeatable = true }
@@ -444,7 +447,7 @@ local function open_menu(name, seg)
     key("WHEEL_UP", "wheel-up", scroll(-1), repeats)
     key("WHEEL_DOWN", "wheel-down", scroll(1), repeats)
     local function edited()
-        menu.at = 1
+        menu.at, menu.away = 1, true
         menu.scroll:set(0)
         menu_filter()
     end
@@ -2112,16 +2115,61 @@ mp.register_script_message("message", function(text, detail, seconds)
     messages.message(text, detail ~= "" and detail or nil, tonumber(seconds))
 end)
 
-mp.register_script_message("open-menu", function(json)
+local function script_menu(json)
     local wanted = utils.parse_json(json or "")
-    if type(wanted) ~= "table" or type(wanted.items) ~= "table" then return mp.msg.error("open-menu needs a title and items") end
-    local list = {}
+    if type(wanted) ~= "table" or type(wanted.items) ~= "table" then return mp.msg.error("a menu needs a title and items") end
+    local list, longest = {}, 0
     for i, item in ipairs(wanted.items) do
         list[i] = { text = tostring(item.title or ""), hint = item.hint and tostring(item.hint), chosen = item.active, act = function()
             if type(item.value) == "table" then mp.commandv(unpack(item.value)) elseif item.value then mp.command(item.value) end
         end }
+        longest = math.max(longest, #list[i].text:gsub("[\128-\191]", ""))
     end
-    local name = "script:" .. tostring(wanted.title)
-    items.menus[name] = function() return { name = tostring(wanted.title or ""), wide = true, list = list } end
+    -- as wide as its longest row, by the count of letters: measuring hundreds takes seconds
+    return { name = tostring(wanted.title or ""), wide = clamp(longest * 6.5 + 110, 380, 620), list = list }, "script:" .. tostring(wanted.title)
+end
+
+mp.register_script_message("open-menu", function(json)
+    local data, name = script_menu(json)
+    if not data then return end
+    items.menus[name] = function() return data end
     open_menu(name, { x0 = W / 2, height = 32 }) -- in the middle, above the timeline
+end)
+
+mp.register_script_message("update-menu", function(json)
+    local data, name = script_menu(json)
+    if not data or not menu.open or menu.name ~= name then return end
+    local _, _, shown = menu_size()
+    local picked, top = menu.rows[menu.at], menu.scroll.t
+    local first = menu.query ~= "" and menu.at == 1 -- the first match, whichever that is
+    if menu.query == "" and picked and picked.chosen and menu.at > top and menu.at <= top + shown then menu.away = false end -- came back
+
+    local known = {}
+    local function key(row) return row.text .. "\0" .. (row.hint or "") end
+    for _, row in ipairs(menu.data.list) do known[key(row)] = row end
+    for i, row in ipairs(data.list) do
+        local old = known[key(row)]
+        if old then -- keeps its springs
+            known[key(row)] = nil
+            old.chosen, old.act = row.chosen, row.act
+            data.list[i] = old
+        end
+    end
+    menu.data = data
+    menu_filter()
+
+    local chosen
+    for i, row in ipairs(menu.rows) do
+        if row == picked and not first then -- rows that came above it move nothing on the screen
+            menu.scroll.x, menu.scroll.t = menu.scroll.x + i - menu.at, menu.scroll.t + i - menu.at
+            menu.at = i
+        end
+        if row.chosen then chosen = i end
+    end
+    menu.scroll.t = clamp(menu.scroll.t, 0, math.max(0, #menu.rows - shown))
+    if chosen and not menu.away then
+        menu.at = chosen
+        menu_reveal()
+    end
+    wake()
 end)
